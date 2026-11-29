@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { AlertTriangle, Loader2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -25,6 +25,10 @@ interface RefundModalProps {
   maxCents: number
   queryKey: unknown[]
   onClose: () => void
+  // Message affiché en tête du formulaire (ex. remboursement juste après une annulation)
+  notice?: string
+  // Cible du focus à la fermeture (défaut : élément qui avait le focus à l'ouverture)
+  finalFocus?: () => HTMLElement | true
 }
 
 export function RefundModal({
@@ -33,6 +37,8 @@ export function RefundModal({
   maxCents,
   queryKey,
   onClose,
+  notice,
+  finalFocus,
 }: RefundModalProps) {
   const queryClient = useQueryClient()
   const [amountInput, setAmountInput] = useState(refundInputValue(maxCents))
@@ -41,6 +47,9 @@ export function RefundModal({
   const [sentCents, setSentCents] = useState<number | null>(null)
   const [success, setSuccess] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Verrou synchrone : isPending n'est vrai qu'au rendu suivant, deux soumissions dans la même tâche
+  // enverraient deux remboursements (clé Stripe différente à chaque appel côté API).
+  const sending = useRef(false)
 
   const mutation = useMutation({
     mutationFn: (cents: number) => adminRefund(bookingId, cents, reason.trim()),
@@ -53,6 +62,9 @@ export function RefundModal({
     onError: (err) => {
       setError(errorMessage(err, "Erreur lors du remboursement."))
     },
+    onSettled: () => {
+      sending.current = false
+    },
   })
 
   // Montant saisi tel qu'il sera envoyé (null si la saisie est invalide ou dépasse le plafond)
@@ -61,6 +73,7 @@ export function RefundModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
+    if (sending.current) return
     const formError = refundFormError(amountInput, reason, maxCents)
     const cents = parseRefundCents(amountInput)
     if (formError || cents === null) {
@@ -68,6 +81,7 @@ export function RefundModal({
       return
     }
     setError(null)
+    sending.current = true
     setSentCents(cents)
     mutation.mutate(cents)
   }
@@ -80,6 +94,7 @@ export function RefundModal({
       }}
     >
       <DialogContent
+        finalFocus={finalFocus}
         showCloseButton={false}
         className="max-w-md gap-0 overflow-hidden p-0 bg-background"
       >
@@ -119,6 +134,11 @@ export function RefundModal({
         ) : (
           /* ── Formulaire ── */
           <form onSubmit={handleSubmit} className="space-y-4 p-5">
+            {notice && (
+              <p role="status" className="rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm">
+                {notice}
+              </p>
+            )}
             <div className="flex items-start gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-500">
               <AlertTriangle className="mt-0.5 size-4 shrink-0" />
               <p>

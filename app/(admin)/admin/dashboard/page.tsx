@@ -133,6 +133,7 @@ export default function AdminDashboardPage() {
           </TabsTrigger>
           <TabsTrigger value="today">Aujourd&apos;hui</TabsTrigger>
           <TabsTrigger value="cancelled">Annulées</TabsTrigger>
+          <TabsTrigger value="to-refund">À rembourser</TabsTrigger>
         </TabsList>
 
         <TabsContent value="all" className="mt-6">
@@ -151,6 +152,11 @@ export default function AdminDashboardPage() {
 
         <TabsContent value="cancelled" className="mt-6">
           <BookingList status="cancelled" />
+        </TabsContent>
+
+        <TabsContent value="to-refund" className="mt-6">
+          {/* to_refund=true : annulées, payées, pas entièrement remboursées */}
+          <BookingList toRefund />
         </TabsContent>
       </Tabs>
     </div>
