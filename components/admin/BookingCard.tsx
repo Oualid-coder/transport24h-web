@@ -39,12 +39,12 @@ import type { BookingStatus, BookingWithClient, PaginatedBookings } from "@/lib/
 import { paymentBadge } from "@/lib/payment-status"
 import { isChargeInProgress } from "@/lib/booking-status"
 import { canAdjustPrice } from "@/lib/price-adjustment"
-import { canRefund, refundCapCents, refundSummary } from "@/lib/refund"
+import { canRefund, refundSummary } from "@/lib/refund"
+import { canCancelPaid, isToRefund } from "@/lib/admin-cancel"
 import { BookingPhotoSection } from "@/components/BookingPhotoSection"
 import { AssignDriverModal } from "./AssignDriverModal"
 import { EditDateModal } from "./EditDateModal"
 import { PriceAdjustmentModal } from "./PriceAdjustmentModal"
-import { RefundModal } from "./RefundModal"
 
 // ── Constantes d'affichage ────────────────────────────────────────────────────
 
@@ -81,16 +81,21 @@ const fmt = (n: number) =>
 export function BookingCard({
   booking,
   queryKey,
+  onCancelPaid,
+  onRefund,
 }: {
   booking: BookingWithClient
   queryKey: unknown[]
+  // Annulation d'une course payée, confirmée par la liste (CancelPaidDialog)
+  onCancelPaid?: (booking: BookingWithClient) => void
+  // Remboursement, monté par la liste : la carte peut quitter l'onglet « À rembourser » une fois remboursée
+  onRefund: (booking: BookingWithClient) => void
 }) {
   const queryClient = useQueryClient()
   const [editingPrice, setEditingPrice] = useState(false)
   const [priceInput, setPriceInput] = useState(fmt(booking.price_ht))
   const [assignOpen, setAssignOpen] = useState(false)
   const [editDateOpen, setEditDateOpen] = useState(false)
-  const [refundOpen, setRefundOpen] = useState(false)
   const [adjustOpen, setAdjustOpen] = useState(false)
   const [cancelOpen, setCancelOpen] = useState(false)
   const [rejectOpen, setRejectOpen] = useState(false)
@@ -235,6 +240,12 @@ export function BookingCard({
                 {payment.label}
                 {booking.last4 ? ` ·· ${booking.last4}` : ""}
               </Badge>
+              {isToRefund(booking) && (
+                <Badge className="border-amber-500/30 bg-amber-500/10 text-amber-500">
+                  <RotateCcw className="mr-1 size-3" />
+                  À rembourser
+                </Badge>
+              )}
             </div>
           </div>
         </CardHeader>
@@ -535,7 +546,7 @@ export function BookingCard({
                 size="sm"
                 variant="outline"
                 className="flex-1 text-destructive hover:border-destructive/50 hover:bg-destructive/10 hover:text-destructive"
-                onClick={() => setRefundOpen(true)}
+                onClick={() => onRefund(booking)}
               >
                 <RotateCcw className="mr-1.5 size-3.5" />
                 Rembourser
@@ -564,6 +575,17 @@ export function BookingCard({
               >
                 <Ban className="mr-1.5 size-3.5" />
                 Annuler la réservation
+              </Button>
+            )}
+            {onCancelPaid && canCancelPaid(booking) && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="flex-1 text-destructive hover:border-destructive/50 hover:bg-destructive/10 hover:text-destructive"
+                onClick={() => onCancelPaid(booking)}
+              >
+                <Ban className="mr-1.5 size-3.5" />
+                Annuler la course
               </Button>
             )}
           </div>
@@ -817,16 +839,6 @@ export function BookingCard({
         queryKey={queryKey}
         onClose={() => setEditDateOpen(false)}
       />
-      {/* Montée à chaque ouverture : montant par défaut = remboursable du moment */}
-      {refundOpen && (
-        <RefundModal
-          open={refundOpen}
-          bookingId={booking.id}
-          maxCents={refundCapCents(booking)}
-          queryKey={queryKey}
-          onClose={() => setRefundOpen(false)}
-        />
-      )}
       <PriceAdjustmentModal
         open={adjustOpen}
         bookingId={booking.id}

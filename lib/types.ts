@@ -226,6 +226,9 @@ export interface BookingWithClient extends Omit<Booking, "client_phone"> {
   charged_amount_cents?: number | null
   total_refunded_cents?: number
   refundable_cents?: number
+  // « À rembourser » (sujet 56) : annulée, non B2B, payée, encaissé > déjà remboursé ou encaissé inconnu.
+  // Absent avec une API antérieure (aucun badge, pas d'annulation des courses payées).
+  to_refund?: boolean
 }
 
 // ── Admin — ajustement du prix d'une course payée ─────────────────────────────
@@ -389,6 +392,21 @@ export interface StripeReconciliation {
   settings: StripeRefundSettings
   truncated: boolean
   refunds: StripeReconciliationRow[]
+  // Sujet 56 : courses annulées encore à rembourser (absent avec une API antérieure).
+  to_refund?: BookingToRefundRow[]
+}
+
+// Course annulée « à rembourser » du rapprochement Stripe. Montants en centimes ; encaissé et
+// remboursable null si le montant encaissé est inconnu. refund_in_doubt : le reste dû n'est pas sûr
+// (remboursement non réussi, avoir en échec, ajustement ou paiement en attente, encaissé inconnu).
+export interface BookingToRefundRow {
+  booking_id: string
+  reference: string
+  charged_amount_cents: number | null
+  total_refunded_cents: number
+  refundable_cents: number | null
+  cancelled_at: string | null
+  refund_in_doubt: boolean
 }
 
 // Réponse 201 / 200 de POST /admin/stripe-reconciliation/{re_…}/credit-note

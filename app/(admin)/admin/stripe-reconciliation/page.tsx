@@ -2,7 +2,7 @@
 
 import { useCallback, useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { AlertCircle, FileCheck2, Loader2, Receipt, RefreshCw } from "lucide-react"
+import { AlertCircle, FileCheck2, Loader2, Receipt, RefreshCw, RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { BackButton } from "@/components/BackButton"
@@ -22,7 +22,9 @@ import {
   originLabel,
   refundStatusLabel,
 } from "@/lib/stripe-reconciliation"
-import type { StripeReconciliationRow } from "@/lib/types"
+import { toRefundRowView } from "@/lib/admin-cancel"
+import { RefundModal } from "@/components/admin/RefundModal"
+import type { BookingToRefundRow, StripeReconciliationRow } from "@/lib/types"
 
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })
@@ -225,6 +227,91 @@ function ActivationPanel({
   )
 }
 
+// ── Courses annulées à rembourser (sujet 56) ─────────────────────────────────
+
+function ToRefundSection({
+  rows,
+  refunds,
+}: {
+  rows: BookingToRefundRow[]
+  refunds: StripeReconciliationRow[]
+}) {
+  const [target, setTarget] = useState<{ id: string; cents: number } | null>(null)
+  return (
+    <section aria-labelledby="to-refund-title" className="space-y-3">
+      <h2 id="to-refund-title" className="text-lg font-semibold">
+        Courses annulées à rembourser ({rows.length})
+      </h2>
+      {rows.length === 0 ? (
+        <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">
+          Aucune course annulée à rembourser.
+        </p>
+      ) : (
+        <ul className="grid gap-3 lg:grid-cols-2">
+          {rows.map((row) => {
+            const v = toRefundRowView(row, refunds)
+            return (
+              <li key={row.booking_id} className="space-y-2 rounded-lg border border-border px-4 py-3 text-sm">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <span className="font-medium">
+                    {row.reference || `#${row.booking_id.slice(0, 8).toUpperCase()}`}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {row.cancelled_at ? `Annulée le ${fmtDate(row.cancelled_at)}` : "Date d'annulation inconnue"}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                  <span>
+                    Encaissé : <span className="font-medium text-foreground tabular-nums">{v.charged}</span>
+                  </span>
+                  <span>
+                    Déjà remboursé : <span className="font-medium text-foreground tabular-nums">{v.refunded}</span>
+                  </span>
+                  <span>
+                    Reste à rembourser : <span className="font-medium text-foreground tabular-nums">{v.refundable}</span>
+                  </span>
+                </div>
+                {v.doubt ? (
+                  <p
+                    role="alert"
+                    className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-500"
+                  >
+                    <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                    {v.doubt}
+                  </p>
+                ) : (
+                  v.refundCents !== null && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 gap-1.5 px-2.5 text-xs"
+                      onClick={() => setTarget({ id: row.booking_id, cents: v.refundCents ?? 0 })}
+                    >
+                      <RotateCcw className="size-3" />
+                      Rembourser {v.refundable}
+                    </Button>
+                  )
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {target && (
+        <RefundModal
+          open
+          bookingId={target.id}
+          maxCents={target.cents}
+          // Préfixe sans période : rechargement de toutes les périodes ; pas une liste de courses,
+          // donc aucune donnée en cache sous cette clé exacte (mise à jour du cache sans effet).
+          queryKey={["admin-stripe-reconciliation"]}
+          onClose={() => setTarget(null)}
+        />
+      )}
+    </section>
+  )
+}
+
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 const COLUMNS = ["Créé le", "Remboursement Stripe", "Course", "Montant", "Statut", "Origine", "Action"]
@@ -336,6 +423,8 @@ export default function StripeReconciliationPage() {
           />
         </div>
       )}
+
+      {data?.to_refund && <ToRefundSection rows={data.to_refund} refunds={rows} />}
 
       {data?.truncated && (
         <div role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-500">

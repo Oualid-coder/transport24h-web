@@ -356,16 +356,19 @@ export function cancelBooking(id: string): Promise<CancellationResult> {
 //   status : filtre par statut ("pending_review" | "confirmed" | "cancelled" | …)
 //   date   : filtre par date de course ("today" ou "YYYY-MM-DD")
 //   page, limit : pagination (défaut 1, 20)
+//   toRefund : true → seulement les courses « à rembourser » (to_refund=true, annulées comprises)
 // Sans status, les réservations cancelled et payment_failed sont exclues (active_only).
 export function getAdminBookings(
   status?: string,
   date?: string,
   page = 1,
   limit = 20,
+  toRefund = false,
 ): Promise<PaginatedBookings> {
   const params = new URLSearchParams()
   if (status) params.set("status", status)
   if (date) params.set("date", date)
+  if (toRefund) params.set("to_refund", "true")
   params.set("page", String(page))
   params.set("limit", String(limit))
   return apiFetch<PaginatedBookings>(`/admin/bookings?${params.toString()}`)
@@ -462,6 +465,16 @@ export function updateBookingSchedule(
 // POST /admin/bookings/{id}/cancel — annule un booking bloqué en awaiting_payment (aucun paiement capturé)
 export function cancelUnpaidBooking(id: string): Promise<void> {
   return apiFetch<void>(`/admin/bookings/${id}/cancel`, { method: "POST" })
+}
+
+// POST /admin/bookings/{id}/cancel-paid — annule une course payée non B2B (confirmed / assigned) SANS la
+// rembourser : elle devient « à rembourser ». Motif facultatif (≤ 500 caractères), envoyé au client dans
+// le mail, stocké nulle part. 200 → la course relue. 409 message français, 404 course introuvable.
+export function cancelPaidBooking(id: string, reason: string): Promise<BookingWithClient> {
+  return apiFetch<BookingWithClient>(`/admin/bookings/${id}/cancel-paid`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  })
 }
 
 // POST /admin/bookings/{id}/reject — refuse un booking payé en pending_review (remboursement Stripe intégral)
