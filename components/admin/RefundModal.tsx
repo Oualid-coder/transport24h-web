@@ -12,12 +12,17 @@ import {
   DialogContent,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { adminRefund, ApiError } from "@/lib/api"
+import { adminRefund } from "@/lib/api"
+import { errorMessage } from "@/lib/error-message"
+import { formatCents } from "@/lib/price-adjustment"
+import { applyRefundToList, parseRefundCents, refundFormError, refundInputValue } from "@/lib/refund"
+import type { PaginatedBookings } from "@/lib/types"
 
 interface RefundModalProps {
   open: boolean
   bookingId: string
-  amountTTC: number
+  // Montant par défaut et plafond, en centimes (refundCapCents)
+  maxCents: number
   queryKey: unknown[]
   onClose: () => void
 }
@@ -25,49 +30,46 @@ interface RefundModalProps {
 export function RefundModal({
   open,
   bookingId,
-  amountTTC,
+  maxCents,
   queryKey,
   onClose,
 }: RefundModalProps) {
   const queryClient = useQueryClient()
-  const [amountInput, setAmountInput] = useState(amountTTC.toFixed(2))
+  const [amountInput, setAmountInput] = useState(refundInputValue(maxCents))
   const [reason, setReason] = useState("")
+  // Montant envoyé (centimes), fixé à la soumission : c'est lui que le message de succès affiche.
+  const [sentCents, setSentCents] = useState<number | null>(null)
   const [success, setSuccess] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const mutation = useMutation({
-    mutationFn: () => {
-      const cents = Math.round(parseFloat(amountInput) * 100)
-      return adminRefund(bookingId, cents, reason.trim())
-    },
-    onSuccess: () => {
+    mutationFn: (cents: number) => adminRefund(bookingId, cents, reason.trim()),
+    onSuccess: (_res, cents) => {
       setSuccess(true)
+      // Plafond à jour même si le rechargement de la liste échoue
+      queryClient.setQueryData<PaginatedBookings>(queryKey, (old) => applyRefundToList(old, bookingId, cents))
       queryClient.invalidateQueries({ queryKey })
     },
     onError: (err) => {
-      setError(
-        err instanceof ApiError ? err.message : "Erreur lors du remboursement.",
-      )
+      setError(errorMessage(err, "Erreur lors du remboursement."))
     },
   })
 
+  // Montant saisi tel qu'il sera envoyé (null si la saisie est invalide ou dépasse le plafond)
+  const parsedCents = parseRefundCents(amountInput)
+  const typedCents = parsedCents !== null && parsedCents <= maxCents ? parsedCents : null
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    const amount = parseFloat(amountInput)
-    if (isNaN(amount) || amount <= 0) {
-      setError("Montant invalide.")
-      return
-    }
-    if (amount > amountTTC) {
-      setError(`Le montant ne peut pas dépasser ${amountTTC.toFixed(2)} €.`)
-      return
-    }
-    if (!reason.trim()) {
-      setError("Le motif est requis.")
+    const formError = refundFormError(amountInput, reason, maxCents)
+    const cents = parseRefundCents(amountInput)
+    if (formError || cents === null) {
+      setError(formError ?? "Montant invalide.")
       return
     }
     setError(null)
-    mutation.mutate()
+    setSentCents(cents)
+    mutation.mutate(cents)
   }
 
   return (
@@ -105,7 +107,7 @@ export function RefundModal({
             <div className="rounded-lg border border-primary/30 bg-primary/10 px-4 py-3 text-sm text-primary">
               <p>
                 Remboursement de{" "}
-                <strong>{parseFloat(amountInput).toFixed(2)} €</strong> initié
+                <strong>{sentCents === null ? "" : formatCents(sentCents)}</strong> initié
                 avec succès. Le client recevra un email de confirmation Stripe
                 sous 5 à 10 jours ouvrés.
               </p>
@@ -131,18 +133,17 @@ export function RefundModal({
               </label>
               <Input
                 id="refund-amount"
-                type="number"
-                step="0.01"
-                min="0.01"
-                max={amountTTC}
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
                 value={amountInput}
                 onChange={(e) => setAmountInput(e.target.value)}
                 className="font-mono"
-                aria-describedby={error ? "refund-error" : undefined}
+                aria-describedby={error ? "refund-max refund-error" : "refund-max"}
                 aria-invalid={!!error}
               />
-              <p className="text-xs text-muted-foreground">
-                Maximum : {amountTTC.toFixed(2)} €
+              <p id="refund-max" className="text-xs text-muted-foreground">
+                Maximum : {formatCents(maxCents)}
               </p>
             </div>
 
@@ -164,6 +165,13 @@ export function RefundModal({
             {error && (
               <p id="refund-error" role="alert" className="text-xs text-destructive">
                 {error}
+              </p>
+            )}
+
+            {typedCents !== null && (
+              <p className="text-sm">
+                Montant remboursé au client :{" "}
+                <strong>{formatCents(typedCents)}</strong>
               </p>
             )}
 
