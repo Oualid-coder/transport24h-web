@@ -69,94 +69,94 @@ export function BookingList({
     />
   )
 
+  // Contenu selon l'état de la liste ; les modales restent hors de ces branches (voir le return).
+  let content: React.ReactNode
   if (isLoading) {
-    return (
+    content = (
       <div className="flex justify-center py-16">
         <Loader2 className="size-6 animate-spin text-muted-foreground" />
       </div>
     )
-  }
-
-  if (error && sorted.length === 0) {
-    return (
-      <>
-        <LoadError
-          title="Liste indisponible"
-          message={loadErrorMessage(error, "Impossible de charger les réservations.")}
-          onRetry={canRetryLoad(error) ? () => void refetch() : undefined}
-          retrying={isFetching}
-        />
-        {cancelDialog}
-        {refundDialog}
-      </>
+  } else if (error && sorted.length === 0) {
+    content = (
+      <LoadError
+        title="Liste indisponible"
+        message={loadErrorMessage(error, "Impossible de charger les réservations.")}
+        onRetry={canRetryLoad(error) ? () => void refetch() : undefined}
+        retrying={isFetching}
+      />
     )
-  }
-
-  if (sorted.length === 0) {
-    return (
-      <>
-        <div className="rounded-lg border border-dashed border-border py-16 text-center">
-          <CheckCircle2 className="mx-auto mb-3 size-10 text-muted-foreground/30" />
-          <p className="text-muted-foreground">
-            {toRefund ? "Aucune course à rembourser." : "Aucune réservation."}
-          </p>
-        </div>
-        {cancelDialog}
-        {refundDialog}
-      </>
-    )
-  }
-
-  return (
-    <div className="space-y-6">
-      <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
-        {sorted.map((b) => (
-          <BookingCard
-            key={b.id}
-            booking={b}
-            queryKey={queryKey}
-            onCancelPaid={setCancelTarget}
-            onRefund={(bk) =>
-              setRefundTarget({
-                id: bk.id,
-                cents: refundCapCents(bk),
-                opener: document.activeElement instanceof HTMLElement ? document.activeElement : null,
-              })
-            }
-          />
-        ))}
+  } else if (sorted.length === 0) {
+    content = (
+      <div className="rounded-lg border border-dashed border-border py-16 text-center">
+        <CheckCircle2 className="mx-auto mb-3 size-10 text-muted-foreground/30" />
+        <p className="text-muted-foreground">
+          {toRefund ? "Aucune course à rembourser." : "Aucune réservation."}
+        </p>
       </div>
-
-      {totalPages > 1 && (
-        <div className="flex items-center justify-center gap-3">
-          <button
-            type="button"
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-            disabled={page === 1}
-            className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40 max-lg:p-3.5"
-          >
-            <ChevronLeft className="size-4" />
-          </button>
-          <span className="text-sm text-muted-foreground">
-            Page {page} / {totalPages}
-            {data && (
-              <span className="ml-2 text-xs">
-                ({data.total} réservation{data.total > 1 ? "s" : ""})
-              </span>
-            )}
-          </span>
-          <button
-            type="button"
-            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            disabled={page === totalPages}
-            className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40 max-lg:p-3.5"
-          >
-            <ChevronRight className="size-4" />
-          </button>
+    )
+  } else {
+    content = (
+      <div className="space-y-6">
+        <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
+          {sorted.map((b) => (
+            <BookingCard
+              key={b.id}
+              booking={b}
+              queryKey={queryKey}
+              onCancelPaid={setCancelTarget}
+              onRefund={(bk) =>
+                setRefundTarget({
+                  id: bk.id,
+                  cents: refundCapCents(bk),
+                  opener: document.activeElement instanceof HTMLElement ? document.activeElement : null,
+                })
+              }
+            />
+          ))}
         </div>
-      )}
+
+        {totalPages > 1 && (
+          <div className="flex items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={page === 1}
+              className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40 max-lg:p-3.5"
+            >
+              <ChevronLeft className="size-4" />
+            </button>
+            <span className="text-sm text-muted-foreground">
+              Page {page} / {totalPages}
+              {data && (
+                <span className="ml-2 text-xs">
+                  ({data.total} réservation{data.total > 1 ? "s" : ""})
+                </span>
+              )}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              disabled={page === totalPages}
+              className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40 max-lg:p-3.5"
+            >
+              <ChevronRight className="size-4" />
+            </button>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  // Modales à une position fixe de l'arbre, quel que soit l'état de la liste (chargement, erreur, vide,
+  // liste) : rendues dans chaque branche, React les démontait au changement de branche et elles perdaient
+  // leur état (incident du 29/11 : liste relue vide après le remboursement → succès perdu, formulaire
+  // réaffiché au plafond d'origine, remboursement soumis à nouveau).
+  return (
+    <>
+      {content}
       {cancelDialog}
       {refundDialog}
-    </div>
+    </>
   )
 }
