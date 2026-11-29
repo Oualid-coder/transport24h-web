@@ -1,4 +1,6 @@
+import { ApiError } from "@/lib/api"
 import { isChargeInProgress } from "@/lib/booking-status"
+import { errorMessage } from "@/lib/error-message"
 import { formatCents, parseFrenchPrice } from "@/lib/price-adjustment"
 import type { BookingWithClient } from "@/lib/types"
 
@@ -92,4 +94,30 @@ export function applyRefundToList<T extends { bookings: BookingWithClient[] }>(
           },
     ),
   }
+}
+
+// 422 de POST /admin/bookings/{id}/refund quand le montant dépasse le remboursable du serveur (encaissé moins
+// déjà remboursé) : le plafond affiché était périmé (course déjà remboursée entre-temps, autre onglet…).
+export const REFUNDABLE_CHANGED_MESSAGE =
+  "Le montant remboursable de cette course a changé (par exemple, elle a déjà été remboursée) : rien n'a été " +
+  "remboursé. Vérifiez les montants de la course (encaissé, déjà remboursé) avant tout nouveau remboursement."
+
+// Minuscules sans accents ni espaces multiples
+const normalize = (s: string) =>
+  s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").toLowerCase()
+
+// Reconnu au statut ET au texte de l'API : « Montant supérieur au remboursable de cette course… »
+// (msgAdminRefundExceedsRefundable) ou, API antérieure, « remboursement supérieur au net encaissé ».
+// Si l'API change ces messages : mettre à jour ici et tests/refund-changed.test.ts.
+export function isRefundableChangedError(err: unknown): boolean {
+  if (!(err instanceof ApiError) || err.status !== 422) return false
+  const msg = normalize(err.message)
+  return msg.includes("superieur au remboursable") || msg.includes("superieur au net encaisse")
+}
+
+// Échec d'un remboursement : message à afficher ; refundableChanged → plus aucun envoi depuis cette
+// fenêtre (le plafond qu'elle connaît est faux) et liste relue.
+export function refundFailure(err: unknown): { message: string; refundableChanged: boolean } {
+  if (isRefundableChangedError(err)) return { message: REFUNDABLE_CHANGED_MESSAGE, refundableChanged: true }
+  return { message: errorMessage(err, "Erreur lors du remboursement."), refundableChanged: false }
 }

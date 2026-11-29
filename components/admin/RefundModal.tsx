@@ -13,9 +13,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { adminRefund } from "@/lib/api"
-import { errorMessage } from "@/lib/error-message"
 import { formatCents } from "@/lib/price-adjustment"
-import { applyRefundToList, parseRefundCents, refundFormError, refundInputValue } from "@/lib/refund"
+import { applyRefundToList, parseRefundCents, refundFailure, refundFormError, refundInputValue } from "@/lib/refund"
 import type { PaginatedBookings } from "@/lib/types"
 
 interface RefundModalProps {
@@ -47,6 +46,8 @@ export function RefundModal({
   const [sentCents, setSentCents] = useState<number | null>(null)
   const [success, setSuccess] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // 422 « supérieur au remboursable » : le plafond connu ici est périmé, plus aucun envoi possible
+  const [refundableChanged, setRefundableChanged] = useState(false)
   // Verrou synchrone : isPending n'est vrai qu'au rendu suivant, deux soumissions dans la même tâche
   // enverraient deux remboursements (clé Stripe différente à chaque appel côté API).
   const sending = useRef(false)
@@ -60,7 +61,11 @@ export function RefundModal({
       queryClient.invalidateQueries({ queryKey })
     },
     onError: (err) => {
-      setError(errorMessage(err, "Erreur lors du remboursement."))
+      const failure = refundFailure(err)
+      setError(failure.message)
+      if (failure.refundableChanged) setRefundableChanged(true)
+      // Toute erreur : la course a pu changer (remboursée ailleurs, débit en cours…), liste relue.
+      queryClient.invalidateQueries({ queryKey })
     },
     onSettled: () => {
       sending.current = false
@@ -101,7 +106,7 @@ export function RefundModal({
         {/* En-tête */}
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
           <DialogTitle className="font-semibold">
-            {success ? "Remboursement initié" : "Rembourser ce paiement"}
+            {success ? "Remboursement initié" : refundableChanged ? "Remboursement non effectué" : "Rembourser ce paiement"}
           </DialogTitle>
           <DialogClose
             render={
@@ -123,11 +128,27 @@ export function RefundModal({
               <p>
                 Remboursement de{" "}
                 <strong>{sentCents === null ? "" : formatCents(sentCents)}</strong> initié
-                avec succès. Le client recevra un email de confirmation Stripe
-                sous 5 à 10 jours ouvrés.
+                avec succès. Le client reçoit un e-mail de remboursement, puis son avoir.
+                L&apos;argent apparaît sur son moyen de paiement sous 5 à 10 jours
+                ouvrés, selon sa banque.
               </p>
             </div>
-            <Button className="w-full" onClick={onClose}>
+            <Button className="w-full" autoFocus onClick={onClose}>
+              Fermer
+            </Button>
+          </div>
+        ) : refundableChanged ? (
+          /* ── Montant remboursable changé (422) : ni formulaire ni ancien plafond ── */
+          <div className="space-y-4 p-5">
+            <p
+              role="alert"
+              className="flex items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+            >
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+              {error}
+            </p>
+            {/* Le bouton cliqué a disparu avec le formulaire : focus ici, sinon il tombe sur <body> */}
+            <Button className="w-full" autoFocus onClick={onClose}>
               Fermer
             </Button>
           </div>
