@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { deactivateDriver, getDriverInvitations, resendDriverInvitation } from "@/lib/api"
 import { errorMessage } from "@/lib/error-message"
+import { decisionErrorNeedsRefresh } from "@/lib/partner-reject"
 import {
   canResendInvitation,
   driverInvitationStatusLabel,
@@ -43,13 +44,27 @@ function InvitationRow({
   // Annulation (DELETE /admin/drivers/{id} : compte désactivé, jeton effacé, lien mort),
   // après confirmation.
   const [confirmingCancel, setConfirmingCancel] = useState(false)
+  const cancelInFlight = useRef(false)
   const cancelMutation = useMutation({
     mutationFn: () => deactivateDriver(invitation.id),
     onSuccess: () => {
       setConfirmingCancel(false)
       refresh()
     },
+    // 404 (chauffeur introuvable) ou 409 (compte activé entre-temps, courses affectées) :
+    // la liste affichée est périmée, elle est relue.
+    onError: (err) => {
+      if (decisionErrorNeedsRefresh(err)) refresh()
+    },
+    onSettled: () => {
+      cancelInFlight.current = false
+    },
   })
+  const handleCancelConfirm = () => {
+    if (cancelInFlight.current) return
+    cancelInFlight.current = true
+    cancelMutation.mutate()
+  }
   const handleResend = () => {
     if (inFlight.current) return
     inFlight.current = true
@@ -120,7 +135,7 @@ function InvitationRow({
               variant="destructive"
               className="h-7 px-2 text-xs"
               disabled={cancelMutation.isPending}
-              onClick={() => cancelMutation.mutate()}
+              onClick={handleCancelConfirm}
             >
               {cancelMutation.isPending ? <Loader2 className="size-3 animate-spin" /> : "Confirmer"}
             </Button>
