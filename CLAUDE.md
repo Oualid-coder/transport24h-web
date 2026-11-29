@@ -267,13 +267,20 @@ Lire le guide pertinent dans `node_modules/next/dist/docs/` — les APIs, conven
 - Politique : IGN destinataire du texte de l'adresse (via nos serveurs, pas l'IP), cache 24 h / 3 jours / 1 h ; `TERMS_VERSION = "2026-11-26"`. La branche non mergée `docs/politique-journaux` devra prendre une nouvelle version à son merge (conflit trivial sur `lib/legal.ts` et `tests/register.test.ts`).
 - Dans un conteneur sans TTY, `npm test` affiche `# pass N` (TAP) et non `ℹ pass N`.
 
+## Lot 13 (2026-11-29, en prod)
+
+- **Remboursement au montant encaissé (sujet 55)** : `RefundModal` reçoit `maxCents = refundCapCents(booking)` (`lib/refund.ts`) : `refundable_cents` de l'API, prix TTC seulement si le champ est absent (API antérieure), 0 si la valeur est hors contrat. Bouton « Rembourser » : `canRefund` (payée, hors `pending_review` et débit, plafond > 0). Carte admin : « Encaissé / Déjà remboursé / Remboursable » (`refundSummary`) si l'encaissé ≠ TTC ou après un remboursement. Saisie en champ texte décimal (« 10,5 » = 10,50 € ; un `type=number` lisait 105 en français), montant lu une fois en centimes et annoncé avant envoi ; cache de la liste mis à jour aussitôt (`applyRefundToList`) ; verrou `useRef` contre le double envoi.
+- **Annulation admin d'une course payée (sujet 56)** : « Annuler la course » (payée, non B2B, confirmée ou assignée, `to_refund` présent) → `CancelPaidDialog` (monté par `BookingList`, comme `RefundModal` : la carte peut quitter la liste) : « l'annulation ne rembourse pas », motif facultatif envoyé au client, « Annuler et rembourser maintenant » (modale au remboursable de la course relue) ou « Annuler, rembourser plus tard ». Badge et onglet « À rembourser » (`to_refund=true`, filtré aussi côté client). Rapprochement Stripe : section « Courses annulées à rembourser », « Rembourser » seulement sans doute (`refund_in_doubt`). Focus rendu au bouton d'origine ou à l'onglet actif (`lib/focus-return.ts`). Logique : `lib/admin-cancel.ts`. Aucun remboursement automatique.
+- **Invitations chauffeur (sujet 58)** : « Annuler l'invitation » n'envoie qu'un appel au double clic et relit la liste après 409/404 (`decisionErrorNeedsRefresh`). Tests `tests/driver-invitations-actions.test.ts` ; comportement des boutons vérifié au banc navigateur (hors dépôt).
+- Ouverts : un 409 du renvoi d'invitation ne relit pas la liste ; `EditDriverModal` affiche le message brut ; doute (`refund_in_doubt`) non exposé sur la carte ; `createPaymentIntent` (`/payments/intent`, débit HT côté API) défini mais inutilisé.
+
 ## Lot 12 (2026-11-27/28, en prod)
 
 - **Invitation des chauffeurs (sujet 46)** : plus de mot de passe temporaire ; l'API envoie une invitation par email (`invitation_sent`). `components/admin/DriverInvitations.tsx` (invitations en attente, `GET /admin/drivers/invitations`) : « Renvoyer l'invitation » (429 + `Retry-After` affiché), « Corriger » l'email (ancien lien expiré), « Annuler l'invitation » (désactive le compte ; l'email reste pris). Déployé après l'API.
 - **Filtre de statut des partenaires (sujet 49)** : `/admin/partners?status=` envoyé à l'API, `lib/partner-status-filter.ts` (`partnersForStatus`) filtre aussi côté web.
 - **Boucle de session sans stockage (sujet 54)** : voir « Session et refresh ». Testé dans Chromium (Playwright en conteneur) avec `sessionStorage` bloqué.
 - API (sans changement web) : approbation atomique (47), désactivation en 409 pendant des courses non terminées (48, message affiché par `errorMessage`), TVA du devis (50), mails de facture et d'annulation (51, 53), refus sans fausse alerte (52).
-- Ouverts : « TVA 20 % » en dur sur la page de paiement et dans les CGV ; pas de test navigateur pour « Corriger » et « Annuler » ; course `/login` à plusieurs onglets.
+- Ouverts : « TVA 20 % » en dur sur la page de paiement et dans les CGV ; course `/login` à plusieurs onglets. (Tests de « Renvoyer » et « Annuler » : lot 13, sujet 58.)
 
 ## Lot 11 (2026-11-26, en prod)
 
