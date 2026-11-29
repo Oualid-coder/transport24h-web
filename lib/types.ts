@@ -221,6 +221,11 @@ export interface BookingWithClient extends Omit<Booking, "client_phone"> {
   // Chauffeur affecté : null sans chauffeur ; absents avec une API antérieure (traiter comme null).
   driver_first_name?: string | null
   driver_last_name?: string | null
+  // Montants réels en centimes, absents avec une API antérieure : encaissé (null si non payée ou B2B),
+  // déjà remboursé, remboursable = encaissé − déjà remboursé (0 si non payée ou B2B).
+  charged_amount_cents?: number | null
+  total_refunded_cents?: number
+  refundable_cents?: number
 }
 
 // ── Admin — ajustement du prix d'une course payée ─────────────────────────────

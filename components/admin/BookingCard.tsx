@@ -39,6 +39,7 @@ import type { BookingStatus, BookingWithClient, PaginatedBookings } from "@/lib/
 import { paymentBadge } from "@/lib/payment-status"
 import { isChargeInProgress } from "@/lib/booking-status"
 import { canAdjustPrice } from "@/lib/price-adjustment"
+import { canRefund, refundCapCents, refundSummary } from "@/lib/refund"
 import { BookingPhotoSection } from "@/components/BookingPhotoSection"
 import { AssignDriverModal } from "./AssignDriverModal"
 import { EditDateModal } from "./EditDateModal"
@@ -106,6 +107,8 @@ export function BookingCard({
   const chargeInProgress = isChargeInProgress(booking.status)
   // price_locked est la règle de l'API (domain.IsPriceLocked) ; le débit en cours bloque aussi.
   const priceEditable = !booking.price_locked && !chargeInProgress
+  // Montants réellement encaissés et remboursés (le prix TTC a pu changer après le paiement)
+  const refundInfo = refundSummary(booking)
 
   const priceMutation = useMutation({
     mutationFn: (ht: number) => updateBookingPrice(booking.id, ht),
@@ -402,6 +405,22 @@ export function BookingCard({
                 )}
               </div>
             )}
+            {refundInfo && (
+              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 border-t border-border pt-2 text-xs text-muted-foreground">
+                <span>
+                  Encaissé :{" "}
+                  <span className="font-medium text-foreground">{refundInfo.charged}</span>
+                </span>
+                <span>
+                  Déjà remboursé :{" "}
+                  <span className="font-medium text-foreground">{refundInfo.refunded}</span>
+                </span>
+                <span>
+                  Remboursable :{" "}
+                  <span className="font-medium text-foreground">{refundInfo.refundable}</span>
+                </span>
+              </div>
+            )}
             {priceError && (
               <p role="alert" className="mt-2 text-xs text-destructive">
                 {priceError}
@@ -511,9 +530,7 @@ export function BookingCard({
                 </Button>
               </>
             )}
-            {booking.payment_status === "paid" &&
-              booking.status !== "pending_review" &&
-              !chargeInProgress && (
+            {canRefund(booking) && (
               <Button
                 size="sm"
                 variant="outline"
@@ -800,13 +817,16 @@ export function BookingCard({
         queryKey={queryKey}
         onClose={() => setEditDateOpen(false)}
       />
-      <RefundModal
-        open={refundOpen}
-        bookingId={booking.id}
-        amountTTC={booking.price_ttc}
-        queryKey={queryKey}
-        onClose={() => setRefundOpen(false)}
-      />
+      {/* Montée à chaque ouverture : montant par défaut = remboursable du moment */}
+      {refundOpen && (
+        <RefundModal
+          open={refundOpen}
+          bookingId={booking.id}
+          maxCents={refundCapCents(booking)}
+          queryKey={queryKey}
+          onClose={() => setRefundOpen(false)}
+        />
+      )}
       <PriceAdjustmentModal
         open={adjustOpen}
         bookingId={booking.id}
