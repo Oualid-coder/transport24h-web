@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import Image from "next/image"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
+import { usePathname, useRouter } from "next/navigation"
 import {
   ArrowLeftRight,
   Building2,
@@ -39,6 +39,14 @@ export function AdminSidebar({ children }: { children: React.ReactNode }) {
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const navRef = useRef<HTMLElement>(null)
   const router = useRouter()
+  // Changement de page par un autre chemin qu'un lien du menu (retour arrière du navigateur, lien de la
+  // page) : le tiroir se ferme aussi. Ajustement pendant le rendu, sans effet ni rendu intermédiaire.
+  const pathname = usePathname()
+  const [menuPath, setMenuPath] = useState(pathname)
+  if (menuPath !== pathname) {
+    setMenuPath(pathname)
+    setOpen(false)
+  }
   // Tiroir ouvert : toujours en grand (le mode réduit ne concerne que l'ordinateur).
   const compact = collapsed && !open
 
@@ -46,7 +54,29 @@ export function AdminSidebar({ children }: { children: React.ReactNode }) {
     if (!open) return
     // Focus sur le premier lien ; Échap ferme et rend le focus au bouton ; passage en ≥ lg ferme.
     navRef.current?.querySelector("a")?.focus()
+    const menuButton = menuButtonRef.current
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Tab") {
+        // Tabulation confinée au bouton du menu et au tiroir (le contenu derrière est inert)
+        const aside = document.getElementById("admin-sidebar")
+        const items = [
+          menuButtonRef.current,
+          ...(aside ? Array.from(aside.querySelectorAll<HTMLElement>("a[href], button:not([disabled])")) : []),
+        ].filter((el): el is HTMLElement => !!el && el.getClientRects().length > 0)
+        if (items.length === 0) return
+        const first = items[0]
+        const last = items[items.length - 1]
+        const active = document.activeElement
+        const inside = items.some((el) => el === active)
+        if (e.shiftKey && (active === first || !inside)) {
+          e.preventDefault()
+          last.focus()
+        } else if (!e.shiftKey && (active === last || !inside)) {
+          e.preventDefault()
+          first.focus()
+        }
+        return
+      }
       if (e.key !== "Escape") return
       setOpen(false)
       menuButtonRef.current?.focus()
@@ -61,6 +91,10 @@ export function AdminSidebar({ children }: { children: React.ReactNode }) {
     document.addEventListener("keydown", onKey)
     desktop.addEventListener("change", onDesktop)
     return () => {
+      // Fermeture sans passer par Échap ni un lien du menu (retour arrière du navigateur, changement de
+      // page) : le focus, resté sur un lien du tiroir désormais caché, revient au bouton du menu.
+      const active = document.activeElement
+      if (!active || active === document.body || active.closest("#admin-sidebar")) menuButton?.focus()
       document.body.style.overflow = previousOverflow
       document.removeEventListener("keydown", onKey)
       desktop.removeEventListener("change", onDesktop)

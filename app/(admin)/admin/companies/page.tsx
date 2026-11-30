@@ -14,6 +14,8 @@ import { BackButton } from "@/components/BackButton"
 import { CreateCompanyModal } from "@/components/admin/CreateCompanyModal"
 import { InviteCompanyModal } from "@/components/admin/InviteCompanyModal"
 import { invitationSentMessage } from "@/lib/company-invitation"
+import { CardDetails, CardField } from "@/components/admin/MobileCard"
+import { useCardLayout } from "@/lib/card-layout"
 
 // ── Statut d'invitation ───────────────────────────────────────────────────────
 
@@ -67,17 +69,84 @@ function CompanyRow({
   resending,
   resendDisabled,
   onResend,
+  asCard = false,
 }: {
   company: Company
   onInvite: (company: Company) => void
   resending: boolean
   resendDisabled: boolean
   onResend: (company: Company) => void
+  // Sous 1024 px : carte (essentiel en haut, détail repliable) au lieu d'une ligne de tableau
+  asCard?: boolean
 }) {
   const cfg = STATUS_CONFIG[company.invitation_status]
   const canInvite = company.invitation_status === "not_invited"
   // Compte non activé (invitation en cours ou expirée) : nouveau lien, l'ancien ne fonctionne plus.
   const canResend = canResendInvitation(company.invitation_status)
+
+  const action = (
+    <>
+      {company.invitation_status === "active" ? (
+        <span className="flex items-center gap-1.5 text-xs text-primary">
+          <MailCheck className="size-3.5" />
+          Compte actif
+        </span>
+      ) : canInvite ? (
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 gap-1.5 px-2.5 text-xs"
+          onClick={() => onInvite(company)}
+        >
+          <Send className="size-3" />
+          Inviter
+        </Button>
+      ) : canResend ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-7 gap-1.5 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+          disabled={resendDisabled}
+          aria-busy={resending}
+          onClick={() => onResend(company)}
+        >
+          {resending ? (
+            <Loader2 className="size-3 animate-spin" />
+          ) : (
+            <RefreshCw className="size-3" />
+          )}
+          {resending ? "Envoi…" : "Renvoyer l'invitation"}
+        </Button>
+      ) : null}
+    </>
+  )
+
+  if (asCard) {
+    return (
+      <li className="space-y-3 rounded-lg border border-border p-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 break-words">
+            <Link
+              href={`/admin/companies/${encodeURIComponent(company.id)}`}
+              className="inline-flex min-h-11 min-w-11 items-center text-sm font-medium underline-offset-4 hover:text-primary hover:underline"
+            >
+              {company.name}
+            </Link>
+            <p className="text-xs text-muted-foreground">
+              {new Date(company.created_at).toLocaleDateString("fr-FR")}
+            </p>
+          </div>
+          <Badge className={cfg.className}>{cfg.label}</Badge>
+        </div>
+        <CardDetails>
+          <CardField label="Email contact">
+            <span className="break-all text-muted-foreground">{company.contact_email}</span>
+          </CardField>
+        </CardDetails>
+        {action}
+      </li>
+    )
+  }
 
   return (
     <tr className="border-b border-border/50 transition-colors hover:bg-accent/30">
@@ -102,38 +171,7 @@ function CompanyRow({
         {new Date(company.created_at).toLocaleDateString("fr-FR")}
       </td>
       <td className="py-3">
-        {company.invitation_status === "active" ? (
-          <span className="flex items-center gap-1.5 text-xs text-primary">
-            <MailCheck className="size-3.5" />
-            Compte actif
-          </span>
-        ) : canInvite ? (
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-7 gap-1.5 px-2.5 text-xs"
-            onClick={() => onInvite(company)}
-          >
-            <Send className="size-3" />
-            Inviter
-          </Button>
-        ) : canResend ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-7 gap-1.5 px-2.5 text-xs text-muted-foreground hover:text-foreground"
-            disabled={resendDisabled}
-            aria-busy={resending}
-            onClick={() => onResend(company)}
-          >
-            {resending ? (
-              <Loader2 className="size-3 animate-spin" />
-            ) : (
-              <RefreshCw className="size-3" />
-            )}
-            {resending ? "Envoi…" : "Renvoyer l'invitation"}
-          </Button>
-        ) : null}
+        {action}
       </td>
     </tr>
   )
@@ -147,6 +185,7 @@ export default function CompaniesPage() {
   // Entreprise dont on saisit le contact à inviter (bouton « Inviter » ou juste après la création)
   const [inviteTarget, setInviteTarget] = useState<{ id: string; name: string } | null>(null)
   const { toasts, push: pushToast } = useToast()
+  const cards = useCardLayout()
 
   const { data: companies = [], isLoading, error } = useQuery({
     queryKey: ["admin-companies"],
@@ -220,9 +259,25 @@ export default function CompaniesPage() {
           <Building2 className="mx-auto mb-3 size-10 text-muted-foreground/30" />
           <p className="text-muted-foreground">Aucune entreprise enregistrée.</p>
         </div>
+      ) : cards ? (
+        <ul className="space-y-3">
+          {companies.map((c) => (
+            <CompanyRow
+              key={c.id}
+              company={c}
+              onInvite={handleInvite}
+              resending={resendingId === c.id}
+              resendDisabled={resendingId !== null}
+              onResend={handleResend}
+              asCard
+            />
+          ))}
+        </ul>
       ) : (
-        <div className="overflow-hidden rounded-lg border border-border max-lg:overflow-x-auto">
-          <table className="w-full max-lg:min-w-[40rem]">
+        <div className="overflow-hidden rounded-lg border border-border lg:max-xl:overflow-x-auto">
+          {/* 1024–1279 px : zone de contenu étroite (barre latérale fixe) ; un nom ou un e-mail long fait
+              défiler le tableau dans son cadre au lieu de couper la colonne « Actions ». */}
+          <table className="w-full">
             <thead>
               <tr className="border-b border-border bg-accent/40">
                 <th className="py-2.5 pr-4 text-left text-xs font-medium uppercase tracking-wide text-muted-foreground">
