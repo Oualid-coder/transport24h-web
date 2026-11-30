@@ -49,6 +49,9 @@ export function buildCsp(nonce: string, isDev = false): string {
     // Stripe Elements s'affiche dans un iframe
     // hooks.stripe.com : pages d'authentification forte (3D Secure) recommandées par Stripe
     `frame-src https://js.stripe.com https://hooks.stripe.com ${googleAds.frame}`,
+    // Notifications push de l'admin : service worker /sw.js et manifeste, servis par ce site uniquement.
+    "worker-src 'self'",
+    "manifest-src 'self'",
     "frame-ancestors 'none'",
     "object-src 'none'",
     "base-uri 'self'",

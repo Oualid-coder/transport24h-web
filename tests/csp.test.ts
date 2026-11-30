@@ -43,6 +43,12 @@ test("CSP : autres directives inchangées", () => {
   }
 })
 
+test("CSP : service worker et manifeste du site seulement (notifications push de l'admin)", () => {
+  const csp = buildCsp("n")
+  assert.deepEqual(directive(csp, "worker-src"), ["'self'"])
+  assert.deepEqual(directive(csp, "manifest-src"), ["'self'"])
+})
+
 test("nonce : imprévisible, différent à chaque appel, base64", () => {
   const nonces = new Set(Array.from({ length: 100 }, generateNonce))
   assert.equal(nonces.size, 100)
