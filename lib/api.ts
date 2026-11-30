@@ -44,6 +44,14 @@ import { safeRedirectPath } from "@/lib/safe-redirect"
 import { ADDRESS_UNAVAILABLE_MESSAGE, addressQuery, parseGeocodeResponse, type AddressResult } from "@/lib/address-search"
 import { reportFilename, reportPath, type ReportFilters, type ReportTarget } from "@/lib/bookings-report"
 import type { ChangePasswordBody, ResetPasswordBody } from "@/lib/password"
+import {
+  parsePushConfig,
+  parsePushDevice,
+  parsePushTestResult,
+  type PushConfig,
+  type PushDevice,
+  type PushSubscriptionBody,
+} from "@/lib/push"
 
 // Toutes les requêtes authentifiées passent par le proxy Next.js (/api/proxy).
 // Le Route Handler lit le cookie httpOnly access_token côté serveur et injecte
@@ -535,6 +543,57 @@ export function activateStripeAutoCreditNotes(): Promise<StripeActivationResult>
     method: "POST",
     body: JSON.stringify({ confirmed: true }),
   })
+}
+
+// ── Admin — notifications push (contrat /admin/push/*) ───────────────────────
+
+// Réponse 2xx hors contrat : traitée comme une panne (message de repli de l'écran).
+function unexpectedPushResponse(): ApiError {
+  return new ApiError(502, "Réponse inattendue")
+}
+
+// GET /admin/push/vapid-public-key → { enabled, public_key, events: [{ code, label }] }
+export async function getPushConfig(): Promise<PushConfig> {
+  const config = parsePushConfig(await apiFetch<unknown>("/admin/push/vapid-public-key"))
+  if (!config) throw unexpectedPushResponse()
+  return config
+}
+
+// POST /admin/push/subscriptions — enregistre ou met à jour CET appareil (clé : endpoint), renvoie
+// son id. 201/200 → Abonnement ; 409 plus de 20 appareils ; 422 validation ; 503 push désactivée.
+export async function registerPushDevice(body: PushSubscriptionBody): Promise<PushDevice> {
+  const device = parsePushDevice(
+    await apiFetch<unknown>("/admin/push/subscriptions", { method: "POST", body: JSON.stringify(body) }),
+  )
+  if (!device) throw unexpectedPushResponse()
+  return device
+}
+
+// PUT /admin/push/subscriptions/{id}/events
+export async function updatePushEvents(id: string, events: string[]): Promise<PushDevice> {
+  const device = parsePushDevice(
+    await apiFetch<unknown>(`/admin/push/subscriptions/${encodeURIComponent(id)}/events`, {
+      method: "PUT",
+      body: JSON.stringify({ events }),
+    }),
+  )
+  if (!device) throw unexpectedPushResponse()
+  return device
+}
+
+// DELETE /admin/push/subscriptions/{id} — 204.
+export function deletePushDevice(id: string): Promise<void> {
+  return apiFetch<void>(`/admin/push/subscriptions/${encodeURIComponent(id)}`, { method: "DELETE" })
+}
+
+// POST /admin/push/subscriptions/{id}/test — envoi direct à cet appareil. 410 : abonnement supprimé
+// par l'API (à refaire) ; 502 : service push injoignable ou refus.
+export async function sendPushTest(id: string): Promise<PushDevice> {
+  const device = parsePushTestResult(
+    await apiFetch<unknown>(`/admin/push/subscriptions/${encodeURIComponent(id)}/test`, { method: "POST" }),
+  )
+  if (!device) throw unexpectedPushResponse()
+  return device
 }
 
 // ── Admin — entreprises B2B ───────────────────────────────────────────────────

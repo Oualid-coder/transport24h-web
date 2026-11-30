@@ -6,6 +6,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
   ArrowLeftRight,
+  Bell,
   Building2,
   ChevronLeft,
   ChevronRight,
@@ -29,6 +30,7 @@ const NAV_ITEMS = [
   { href: "/admin/companies",  icon: Building2,       label: "Entreprises" },
   { href: "/admin/credit-notes", icon: Receipt,       label: "Avoirs à émettre" },
   { href: "/admin/stripe-reconciliation", icon: ArrowLeftRight, label: "Rapprochement Stripe" },
+  { href: "/admin/notifications", icon: Bell,        label: "Notifications" },
   { href: "/admin/password",   icon: KeyRound,        label: "Mot de passe" },
 ]
 
