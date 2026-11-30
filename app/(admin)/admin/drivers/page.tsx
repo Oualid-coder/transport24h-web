@@ -12,6 +12,8 @@ import { BackButton } from "@/components/BackButton"
 import { CreateDriverModal } from "@/components/admin/CreateDriverModal"
 import { EditDriverModal } from "@/components/admin/EditDriverModal"
 import { DRIVER_INVITATIONS_QUERY_KEY, DriverInvitations } from "@/components/admin/DriverInvitations"
+import { CardDetails, CardField } from "@/components/admin/MobileCard"
+import { useCardLayout } from "@/lib/card-layout"
 
 const EMPLOYMENT_CONFIG: Record<
   DriverEmploymentType,
@@ -35,6 +37,7 @@ function DriverRow({
   onDeactivateRequest,
   onDeactivateConfirm,
   onDeactivateCancel,
+  asCard = false,
 }: {
   driver: Driver
   confirming: boolean
@@ -43,8 +46,85 @@ function DriverRow({
   onDeactivateRequest: () => void
   onDeactivateConfirm: () => void
   onDeactivateCancel: () => void
+  // Sous 1024 px : carte (essentiel en haut, détail repliable) au lieu d'une ligne de tableau
+  asCard?: boolean
 }) {
   const badge = EMPLOYMENT_CONFIG[driver.employment_type]
+  const action = (
+    <>
+      {confirming ? (
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-muted-foreground">Désactiver ?</span>
+          <Button
+            size="sm"
+            variant="destructive"
+            className="h-7 px-2 text-xs"
+            disabled={deactivating}
+            onClick={onDeactivateConfirm}
+          >
+            {deactivating ? (
+              <Loader2 className="size-3 animate-spin" />
+            ) : (
+              "Confirmer"
+            )}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 px-2 text-xs"
+            disabled={deactivating}
+            onClick={onDeactivateCancel}
+          >
+            Annuler
+          </Button>
+        </div>
+      ) : (
+        <div className="flex items-center gap-1 max-lg:gap-3">
+          <Button
+            size="icon"
+            variant="ghost"
+            className="size-7 text-muted-foreground hover:text-foreground"
+            onClick={onEdit}
+            title="Modifier"
+          >
+            <Pencil className="size-3.5" />
+          </Button>
+          <Button
+            size="icon"
+            variant="ghost"
+            className="size-7 text-muted-foreground hover:text-destructive"
+            onClick={onDeactivateRequest}
+            title="Désactiver"
+          >
+            <UserX className="size-3.5" />
+          </Button>
+        </div>
+      )}
+    </>
+  )
+
+  if (asCard) {
+    return (
+      <li className="space-y-3 rounded-lg border border-border p-4">
+        <div className="flex items-start justify-between gap-3">
+          <p className="min-w-0 break-words text-sm font-medium">
+            {driver.first_name} {driver.last_name}
+          </p>
+          <Badge className={badge.className}>{badge.label}</Badge>
+        </div>
+        <CardDetails>
+          <CardField label="Email">
+            <span className="break-all text-muted-foreground">{driver.email}</span>
+          </CardField>
+          <CardField label="Téléphone">
+            <span className="text-muted-foreground">{driver.phone}</span>
+          </CardField>
+        </CardDetails>
+        {action}
+      </li>
+    )
+  }
+
   return (
     <tr className="border-b border-border/50 transition-colors hover:bg-accent/30">
       <td className="py-3 pr-4">
@@ -68,54 +148,7 @@ function DriverRow({
         <Badge className={badge.className}>{badge.label}</Badge>
       </td>
       <td className="py-3">
-        {confirming ? (
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-muted-foreground">Désactiver ?</span>
-            <Button
-              size="sm"
-              variant="destructive"
-              className="h-7 px-2 text-xs"
-              disabled={deactivating}
-              onClick={onDeactivateConfirm}
-            >
-              {deactivating ? (
-                <Loader2 className="size-3 animate-spin" />
-              ) : (
-                "Confirmer"
-              )}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7 px-2 text-xs"
-              disabled={deactivating}
-              onClick={onDeactivateCancel}
-            >
-              Annuler
-            </Button>
-          </div>
-        ) : (
-          <div className="flex items-center gap-1">
-            <Button
-              size="icon"
-              variant="ghost"
-              className="size-7 text-muted-foreground hover:text-foreground"
-              onClick={onEdit}
-              title="Modifier"
-            >
-              <Pencil className="size-3.5" />
-            </Button>
-            <Button
-              size="icon"
-              variant="ghost"
-              className="size-7 text-muted-foreground hover:text-destructive"
-              onClick={onDeactivateRequest}
-              title="Désactiver"
-            >
-              <UserX className="size-3.5" />
-            </Button>
-          </div>
-        )}
+        {action}
       </td>
     </tr>
   )
@@ -126,6 +159,7 @@ export default function DriversPage() {
   const [createOpen, setCreateOpen] = useState(false)
   const [editDriver, setEditDriver] = useState<Driver | null>(null)
   const [confirmingId, setConfirmingId] = useState<string | null>(null)
+  const cards = useCardLayout()
 
   const { data: drivers = [], isLoading, error } = useQuery({
     queryKey: ["admin-drivers"],
@@ -190,9 +224,27 @@ export default function DriversPage() {
           <Users className="mx-auto mb-3 size-10 text-muted-foreground/30" />
           <p className="text-muted-foreground">Aucun chauffeur enregistré.</p>
         </div>
+      ) : cards ? (
+        <ul className="space-y-3">
+          {drivers.map((d) => (
+            <DriverRow
+              key={d.id}
+              driver={d}
+              confirming={confirmingId === d.id}
+              deactivating={deactivateMutation.isPending && confirmingId === d.id}
+              onEdit={() => setEditDriver(d)}
+              onDeactivateRequest={() => setConfirmingId(d.id)}
+              onDeactivateConfirm={() => deactivateMutation.mutate(d.id)}
+              onDeactivateCancel={() => setConfirmingId(null)}
+              asCard
+            />
+          ))}
+        </ul>
       ) : (
-        <div className="overflow-hidden rounded-lg border border-border max-lg:overflow-x-auto">
-          <table className="w-full max-lg:min-w-[40rem]">
+        <div className="overflow-hidden rounded-lg border border-border lg:max-xl:overflow-x-auto">
+          {/* 1024–1279 px : zone de contenu étroite (barre latérale fixe) ; un nom ou un e-mail long fait
+              défiler le tableau dans son cadre au lieu de couper la colonne « Actions ». */}
+          <table className="w-full">
             <thead>
               <tr className="border-b border-border bg-accent/40">
                 <th className="py-2.5 pr-4 text-left text-xs font-medium uppercase tracking-wide text-muted-foreground">

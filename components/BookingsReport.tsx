@@ -42,6 +42,13 @@ import {
   type ReportTarget,
 } from "@/lib/bookings-report"
 import type { ReportBooking, ReportStatusFilter, ReportView } from "@/lib/types"
+import { CardField } from "@/components/admin/MobileCard"
+import { useCardLayout } from "@/lib/card-layout"
+
+// Carte (sous 1024 px) : colonnes affichées en haut avec la course, la date et le statut ; les autres
+// colonnes passent dans le détail repliable avec l'historique, les photos et le commentaire.
+const CARD_TOP_COLUMNS: ReportColumnKey[] = ["created", "reference_price"]
+const CARD_HEADER_COLUMNS: ReportColumnKey[] = ["reference", "scheduled", "status"]
 
 const SELECT_CLASS =
   "h-8 rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 max-lg:h-11"
@@ -226,6 +233,7 @@ export function BookingsReport({ target, title }: { target: ReportTarget; title:
   })
   const report = data ? sanitizeReport(data, view) : null
   const columns = reportColumns(view)
+  const cards = useCardLayout()
 
   const selectMonth = (value: string) => {
     setMonth(value)
@@ -372,9 +380,60 @@ export function BookingsReport({ target, title }: { target: ReportTarget; title:
             <div className="rounded-lg border border-dashed border-border py-12 text-center text-sm text-muted-foreground">
               Aucune course sur cette période.
             </div>
+          ) : cards ? (
+            <ul className="space-y-3">
+              {report.bookings.map((b) => {
+                const open = expanded.has(b.id)
+                return (
+                  <li key={b.id} className="space-y-3 rounded-lg border border-border p-4 text-sm">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p><Cell column="reference" booking={b} view={view} /></p>
+                        <p className="text-xs text-muted-foreground"><Cell column="scheduled" booking={b} view={view} /></p>
+                      </div>
+                      <span className="rounded-md bg-muted px-2 py-0.5 text-xs">
+                        <Cell column="status" booking={b} view={view} />
+                      </span>
+                    </div>
+                    <dl className="grid gap-2 sm:grid-cols-2">
+                      {columns.filter((c) => CARD_TOP_COLUMNS.includes(c.key)).map((c) => (
+                        <CardField key={c.key} label={c.label}>
+                          <Cell column={c.key} booking={b} view={view} />
+                        </CardField>
+                      ))}
+                    </dl>
+                    <button
+                      type="button"
+                      onClick={() => toggle(b.id)}
+                      aria-expanded={open}
+                      aria-controls={`${idPrefix}-detail-${b.id}`}
+                      className="flex min-h-11 items-center gap-1.5 text-muted-foreground hover:text-foreground"
+                    >
+                      {open ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+                      {open ? "Masquer le détail" : "Voir le détail"}
+                      <span className="sr-only"> de {b.reference}</span>
+                    </button>
+                    {open && (
+                      <div id={`${idPrefix}-detail-${b.id}`} className="space-y-4 border-t border-border/50 pt-3">
+                        <dl className="grid gap-2 sm:grid-cols-2">
+                          {columns
+                            .filter((c) => !CARD_HEADER_COLUMNS.includes(c.key) && !CARD_TOP_COLUMNS.includes(c.key))
+                            .map((c) => (
+                              <CardField key={c.key} label={c.label}>
+                                <Cell column={c.key} booking={b} view={view} />
+                              </CardField>
+                            ))}
+                        </dl>
+                        <Detail booking={b} view={view} />
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
           ) : (
             <div className="overflow-x-auto rounded-lg border border-border">
-              <table className="w-full text-sm max-lg:min-w-[56rem]">
+              <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border bg-accent/40 text-left text-xs uppercase tracking-wide text-muted-foreground">
                     <th className="w-8 px-2 py-2.5"><span className="sr-only">Détail</span></th>
