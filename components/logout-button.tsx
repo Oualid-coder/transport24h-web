@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation"
 import { LogOut } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { logout } from "@/lib/api"
+import { logoutAndClearDraft } from "@/lib/booking-draft"
 
 interface LogoutButtonProps {
   className?: string
@@ -15,7 +16,7 @@ export function LogoutButton({ className, labelClassName }: LogoutButtonProps) {
   const router = useRouter()
 
   const handleLogout = async () => {
-    await logout()
+    await logoutAndClearDraft(logout)
     router.push("/login")
   }
 

@@ -19,6 +19,7 @@ import { CancelBookingModal } from "@/components/CancelBookingModal"
 import { useRole } from "@/components/RoleProvider"
 import { addressEditAction, isChargeInProgress } from "@/lib/booking-status"
 import { AddressPaidNotice } from "@/components/AddressPaidNotice"
+import { formatEuros, priceAmounts } from "@/lib/price"
 
 export const STATUS_LABEL: Record<BookingStatus, string> = {
   awaiting_payment: "En attente de paiement",
@@ -59,6 +60,8 @@ export function BookingCardClient({ booking }: { booking: Booking }) {
   const [cancelOpen, setCancelOpen] = useState(false)
   const date = new Date(booking.scheduled_at)
   const addressAction = addressEditAction(booking)
+  // Particulier : TTC en prix principal, HT en mention secondaire. Entreprise : prix masqué par l'API.
+  const amounts = isB2b ? null : priceAmounts(booking)
 
   return (
     <Card>
@@ -83,8 +86,9 @@ export function BookingCardClient({ booking }: { booking: Booking }) {
               })}
             </CardDescription>
           </div>
-          <Badge variant={STATUS_VARIANT[booking.status]}>
-            {STATUS_LABEL[booking.status]}
+          {/* Statut inconnu de cette version du site (nouvel état de l'API) : libellé neutre */}
+          <Badge variant={STATUS_VARIANT[booking.status] ?? "outline"}>
+            {STATUS_LABEL[booking.status] ?? "En cours de traitement"}
           </Badge>
         </div>
       </CardHeader>
@@ -115,9 +119,16 @@ export function BookingCardClient({ booking }: { booking: Booking }) {
               {booking.helpers_count > 1 ? "s" : ""}
             </span>
           )}
-          {!isB2b && (
-            <span className="ml-auto font-medium text-foreground">
-              {booking.price_ht.toFixed(2)} € HT
+          {amounts && (
+            <span className="ml-auto text-right" data-testid="card-price">
+              <span className="font-medium text-foreground">
+                {amounts.ttcCents !== null
+                  ? `${formatEuros(amounts.ttcCents)} TTC`
+                  : `${formatEuros(amounts.htCents)} HT`}
+              </span>
+              {amounts.ttcCents !== null && (
+                <span className="block">soit {formatEuros(amounts.htCents)} HT</span>
+              )}
             </span>
           )}
         </div>

@@ -22,6 +22,9 @@ import { isEmailNotVerifiedError } from "@/lib/email-verification"
 import type { Booking } from "@/lib/types"
 import { isChargeInProgress } from "@/lib/booking-status"
 import { confirmSetupErrorMessage } from "@/lib/payment-errors"
+import { formatEuros, payButtonLabel, priceAmounts, vatRateLabel } from "@/lib/price"
+import { createSubmitLock } from "@/lib/submit-lock"
+import { paymentPageRedirect } from "@/lib/booking-confirmation"
 
 const stripePromise = loadStripe(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY ?? "")
 
@@ -90,6 +93,9 @@ function CheckoutForm({
   // true = plus de suivi automatique (délai dépassé, ou débit déjà en cours à l'ouverture).
   const [processingTimedOut, setProcessingTimedOut] = useState(alreadyProcessing)
   const unmounted = useRef(false)
+  // Verrou synchrone : un double clic ne lance qu'un débit. Gardé après un succès (navigation)
+  // et pendant le suivi d'un débit en cours ; rendu seulement quand un nouvel essai est permis.
+  const [submitLock] = useState(createSubmitLock)
 
   useEffect(() => {
     unmounted.current = false
@@ -113,12 +119,14 @@ function CheckoutForm({
       if (unmounted.current) return
       if (isChargeInProgress(current.status)) continue
       if (current.status === "payment_failed") {
+        submitLock.release()
         setProcessing(false)
         setLoading(false)
         setError("Le paiement a été refusé. Vous pouvez réessayer avec une autre carte.")
         return
       }
       if (current.status === "awaiting_payment") {
+        submitLock.release()
         setProcessing(false)
         setLoading(false)
         setError("Le paiement n'a pas abouti. Vous pouvez réessayer.")
@@ -137,7 +145,9 @@ function CheckoutForm({
     cvcComplete &&
     cardholderName.trim().length > 0
 
-  const priceTTC = booking.price_ttc
+  // Montant débité : le TTC de la course fourni par l'API (jamais recalculé avec un taux supposé).
+  const amounts = priceAmounts(booking)
+  const ttc = amounts?.ttcCents ?? null
 
   const scheduledDate = new Date(booking.scheduled_at).toLocaleDateString("fr-FR", {
     weekday: "long",
@@ -152,13 +162,14 @@ function CheckoutForm({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (loading || processing) return
+    if (loading || processing || ttc === null) return
 
     if (!stripe || !elements) {
       setError("Le formulaire de paiement n'est pas encore prêt. Veuillez patienter.")
       return
     }
 
+    if (!submitLock.tryAcquire()) return
     setLoading(true)
     setError(null)
 
@@ -166,6 +177,7 @@ function CheckoutForm({
     if (!cardNumber) {
       setError("Une erreur inattendue est survenue. Veuillez recharger la page.")
       setLoading(false)
+      submitLock.release()
       return
     }
 
@@ -182,6 +194,7 @@ function CheckoutForm({
     if (stripeErr) {
       setError(stripeErr.message ?? "Erreur lors de la validation de la carte.")
       setLoading(false)
+      submitLock.release()
       return
     }
 
@@ -193,6 +206,7 @@ function CheckoutForm({
     if (!pmId) {
       setError("Impossible de récupérer la méthode de paiement.")
       setLoading(false)
+      submitLock.release()
       return
     }
 
@@ -209,13 +223,14 @@ function CheckoutForm({
     } catch (err) {
       setError(confirmSetupErrorMessage(err))
       setLoading(false)
+      submitLock.release()
     }
   }
 
   return (
     <div className="mx-auto max-w-lg space-y-6 px-4 py-12">
       <div>
-        <h1 className="text-2xl font-bold">Sécuriser votre réservation</h1>
+        <h1 className="text-2xl font-bold">Paiement de votre réservation</h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Référence{" "}
           <span className="font-mono font-semibold text-foreground">
@@ -252,10 +267,24 @@ function CheckoutForm({
             <p className="font-medium capitalize">{scheduledDate}</p>
           </div>
           <div className="border-t border-border/50 pt-3">
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Montant TTC (TVA 20 %)</span>
-              <span className="text-lg font-bold">{priceTTC.toFixed(2)} €</span>
-            </div>
+            {amounts && ttc !== null ? (
+              <div data-testid="payment-amount">
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">Total à payer TTC</span>
+                  <span className="text-lg font-bold">{formatEuros(ttc)}</span>
+                </div>
+                <p className="mt-1 text-right text-xs text-muted-foreground">
+                  {amounts.vatRate === null
+                    ? `soit ${formatEuros(amounts.htCents)} HT`
+                    : `dont TVA ${vatRateLabel(amounts.vatRate)}\u00a0% — ${formatEuros(amounts.htCents)} HT`}
+                </p>
+              </div>
+            ) : (
+              <p role="alert" className="text-destructive">
+                Le montant de cette réservation est indisponible : le paiement est impossible pour
+                le moment. Rechargez la page ou contactez-nous.
+              </p>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -374,11 +403,14 @@ function CheckoutForm({
         <div className="flex items-start gap-2.5 rounded-lg border border-green/20 bg-green-light px-4 py-3">
           <Lock className="mt-0.5 size-4 shrink-0 text-primary" />
           <p className="text-sm text-muted-foreground">
-            Votre carte sera débitée de{" "}
+            Votre carte est débitée de{" "}
             <span className="font-medium text-foreground">
-              {priceTTC.toFixed(2)} €
+              {ttc !== null ? `${formatEuros(ttc)} TTC` : "du montant TTC de la réservation"}
             </span>{" "}
-            immédiatement lors de la confirmation de votre réservation.
+            dès que vous cliquez sur « Payer et réserver ».
+            {booking.client_comment
+              ? " Votre demande comporte un commentaire : notre équipe la valide après le paiement."
+              : " Votre réservation est confirmée dès le paiement accepté."}
           </p>
         </div>
 
@@ -473,7 +505,7 @@ function CheckoutForm({
           size="lg"
           className="w-full"
           disabled={
-            loading || processing || !stripeReady || !allComplete || !hazmatAcknowledged
+            loading || processing || ttc === null || !stripeReady || !allComplete || !hazmatAcknowledged
           }
         >
           {loading ? (
@@ -483,7 +515,7 @@ function CheckoutForm({
           ) : (
             <Lock className="mr-2 size-4" />
           )}
-          Enregistrer ma carte
+          {ttc !== null ? payButtonLabel(ttc) : "Payer et réserver"}
         </Button>
 
         <p className="text-center text-xs text-muted-foreground">
@@ -518,6 +550,13 @@ function PaymentContent() {
 
     Promise.all([getBookingById(bookingId), createSetupIntent(bookingId)])
       .then(([b, si]) => {
+        // Course qui n'est plus à payer (déjà payée, annulée ; retour arrière après le paiement) :
+        // la page de confirmation affiche son état réel, aucun second débit n'est proposé.
+        const elsewhere = paymentPageRedirect(b)
+        if (elsewhere) {
+          router.replace(elsewhere)
+          return
+        }
         setBooking(b)
         setClientSecret(si.client_secret)
       })
@@ -533,7 +572,7 @@ function PaymentContent() {
           )
         }
       })
-  }, [bookingId])
+  }, [bookingId, router])
 
   const displayError = !bookingId ? "Identifiant de réservation manquant." : fetchError
 

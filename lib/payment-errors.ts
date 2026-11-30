@@ -18,5 +18,6 @@ export function confirmSetupErrorMessage(err: unknown): string {
       return "Cette réservation ne peut plus être payée. Consultez son statut dans votre espace client."
     }
   }
-  return "Votre carte n'a pas pu être enregistrée. Veuillez réessayer dans quelques instants."
+  // Issue inconnue (5xx, réseau) : le débit a pu partir. On ne dit pas « réessayez » sans vérifier.
+  return "Le paiement n'a pas pu être confirmé. Avant de réessayer, vérifiez l'état de votre réservation dans votre espace client."
 }

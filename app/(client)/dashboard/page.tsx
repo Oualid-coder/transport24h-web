@@ -36,12 +36,12 @@ export default async function DashboardPage() {
   // L'API refuse /b2b/* à tout autre rôle : le cookie ne sert qu'à l'affichage.
   const isB2b = (await cookies()).get("user_role")?.value === "b2b"
 
-  const upcoming = bookings.filter((b) =>
-    ["awaiting_payment", "payment_processing", "payment_failed", "pending_review", "confirmed", "assigned"].includes(b.status),
-  )
+  // Tout statut qui n'est pas terminal reste « à venir », y compris un statut que cette version
+  // du site ne connaît pas encore (sinon la course disparaîtrait des deux onglets).
   const history = bookings.filter((b) =>
     ["done", "cancelled"].includes(b.status),
   )
+  const upcoming = bookings.filter((b) => !history.includes(b))
 
   return (
     <>
