@@ -25,6 +25,8 @@ import {
 import { toRefundRowView } from "@/lib/admin-cancel"
 import { RefundModal } from "@/components/admin/RefundModal"
 import type { BookingToRefundRow, StripeReconciliationRow } from "@/lib/types"
+import { CardDetails, CardField } from "@/components/admin/MobileCard"
+import { useCardLayout } from "@/lib/card-layout"
 
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })
@@ -55,10 +57,13 @@ function RefundRow({
   row,
   pending,
   onIssue,
+  asCard = false,
 }: {
   row: StripeReconciliationRow
   pending: boolean
   onIssue: (refundId: string) => void
+  // Sous 1024 px : carte (essentiel en haut, détail repliable) au lieu d'une ligne de tableau
+  asCard?: boolean
 }) {
   const [step, setStep] = useState<Step>("idle")
   const [checked, setChecked] = useState(false)
@@ -67,6 +72,108 @@ function RefundRow({
   const reset = () => {
     setStep("idle")
     setChecked(false)
+  }
+
+  const action = (
+    <>
+      {!row.can_issue ? (
+        <p className="text-xs text-muted-foreground">{row.blocker || "Aucune action possible."}</p>
+      ) : step === "idle" ? (
+        <div className="space-y-1.5">
+        {row.notice && <p className="text-xs text-amber-500">{row.notice}</p>}
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 gap-1.5 px-2.5 text-xs"
+          disabled={pending}
+          onClick={() => setStep("check")}
+        >
+          <Receipt className="size-3" />
+          Émettre l&apos;avoir
+        </Button>
+        </div>
+      ) : step === "check" ? (
+        <div className="space-y-2">
+          <label htmlFor={checkboxId} className="flex cursor-pointer items-start gap-2 text-xs max-lg:min-h-11">
+            <input
+              id={checkboxId}
+              type="checkbox"
+              checked={checked}
+              disabled={pending}
+              onChange={(e) => setChecked(e.target.checked)}
+              className="mt-0.5 shrink-0 accent-primary"
+            />
+            <span>
+              J&apos;ai vérifié dans Stripe ce remboursement et qu&apos;aucun avoir n&apos;a déjà été émis pour lui
+            </span>
+          </label>
+          <div className="flex gap-2">
+            <Button size="sm" className="h-7 px-2.5 text-xs" disabled={!checked || pending} onClick={() => setStep("confirm")}>
+              Continuer
+            </Button>
+            <Button size="sm" variant="ghost" className="h-7 px-2.5 text-xs" disabled={pending} onClick={reset}>
+              Annuler
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <p className="text-xs font-medium">{issueConfirmationQuestion(row)}</p>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              variant="destructive"
+              className="h-7 gap-1.5 px-2.5 text-xs"
+              disabled={pending}
+              onClick={() => onIssue(row.stripe_refund_id)}
+            >
+              {pending && <Loader2 className="size-3 animate-spin" />}
+              Confirmer l&apos;émission
+            </Button>
+            <Button size="sm" variant="ghost" className="h-7 px-2.5 text-xs" disabled={pending} onClick={reset}>
+              Retour
+            </Button>
+          </div>
+        </div>
+      )}
+    </>
+  )
+
+  if (asCard) {
+    return (
+      <li className="space-y-3 rounded-lg border border-border p-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-medium">
+              {row.booking_reference || (row.booking_id ? `#${row.booking_id.slice(0, 8).toUpperCase()}` : "—")}
+            </p>
+            <p className="text-xs text-muted-foreground">Créé le {fmtDate(row.created)}</p>
+          </div>
+          <p className="whitespace-nowrap text-base font-semibold tabular-nums">
+            {formatRefundCents(row.amount_cents)}
+            {row.currency.toLowerCase() !== "eur" && (
+              <span className="ml-1 text-xs uppercase text-muted-foreground">({row.currency})</span>
+            )}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge className="border-border bg-muted text-muted-foreground">{refundStatusLabel(row.status)}</Badge>
+          <Badge className="border-border bg-muted text-muted-foreground">{originLabel(row)}</Badge>
+          {row.before_cutoff && (
+            <Badge className="border-amber-500/30 bg-amber-500/10 text-amber-500">Avant mise en service</Badge>
+          )}
+        </div>
+        <CardDetails>
+          <CardField label="Remboursement Stripe">
+            <span className="break-all font-mono text-xs">{row.stripe_refund_id}</span>
+          </CardField>
+          <CardField label="Paiement Stripe">
+            <span className="break-all font-mono text-xs">{row.payment_intent_id || "—"}</span>
+          </CardField>
+        </CardDetails>
+        {action}
+      </li>
+    )
   }
 
   return (
@@ -95,66 +202,7 @@ function RefundRow({
         )}
       </td>
       <td className="min-w-64 py-3">
-        {!row.can_issue ? (
-          <p className="text-xs text-muted-foreground">{row.blocker || "Aucune action possible."}</p>
-        ) : step === "idle" ? (
-          <div className="space-y-1.5">
-          {row.notice && <p className="text-xs text-amber-500">{row.notice}</p>}
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-7 gap-1.5 px-2.5 text-xs"
-            disabled={pending}
-            onClick={() => setStep("check")}
-          >
-            <Receipt className="size-3" />
-            Émettre l&apos;avoir
-          </Button>
-          </div>
-        ) : step === "check" ? (
-          <div className="space-y-2">
-            <label htmlFor={checkboxId} className="flex cursor-pointer items-start gap-2 text-xs max-lg:min-h-11">
-              <input
-                id={checkboxId}
-                type="checkbox"
-                checked={checked}
-                disabled={pending}
-                onChange={(e) => setChecked(e.target.checked)}
-                className="mt-0.5 shrink-0 accent-primary"
-              />
-              <span>
-                J&apos;ai vérifié dans Stripe ce remboursement et qu&apos;aucun avoir n&apos;a déjà été émis pour lui
-              </span>
-            </label>
-            <div className="flex gap-2">
-              <Button size="sm" className="h-7 px-2.5 text-xs" disabled={!checked || pending} onClick={() => setStep("confirm")}>
-                Continuer
-              </Button>
-              <Button size="sm" variant="ghost" className="h-7 px-2.5 text-xs" disabled={pending} onClick={reset}>
-                Annuler
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-2">
-            <p className="text-xs font-medium">{issueConfirmationQuestion(row)}</p>
-            <div className="flex gap-2">
-              <Button
-                size="sm"
-                variant="destructive"
-                className="h-7 gap-1.5 px-2.5 text-xs"
-                disabled={pending}
-                onClick={() => onIssue(row.stripe_refund_id)}
-              >
-                {pending && <Loader2 className="size-3 animate-spin" />}
-                Confirmer l&apos;émission
-              </Button>
-              <Button size="sm" variant="ghost" className="h-7 px-2.5 text-xs" disabled={pending} onClick={reset}>
-                Retour
-              </Button>
-            </div>
-          </div>
-        )}
+        {action}
       </td>
     </tr>
   )
@@ -323,6 +371,7 @@ export default function StripeReconciliationPage() {
   // Verrou synchrone : un double clic n'envoie qu'une requête (l'API est de toute façon idempotente).
   const sending = useRef(false)
   const { toasts, push: pushToast } = useToast()
+  const cards = useCardLayout()
   const queryKey = ["admin-stripe-reconciliation", days]
 
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
@@ -381,7 +430,7 @@ export default function StripeReconciliationPage() {
                 : `${rows.length} remboursement${rows.length > 1 ? "s" : ""} Stripe sans avoir`}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <label htmlFor="reconciliation-days" className="text-sm text-muted-foreground">
             Période
           </label>
@@ -389,7 +438,7 @@ export default function StripeReconciliationPage() {
             id="reconciliation-days"
             value={days}
             onChange={(e) => setDays(Number(e.target.value))}
-            className="h-9 rounded-md border border-border bg-background px-2 text-sm"
+            className="h-9 rounded-md border border-border bg-background px-2 text-sm max-lg:h-11"
           >
             {RECONCILIATION_PERIODS.map((d) => (
               <option key={d} value={d}>
@@ -449,6 +498,12 @@ export default function StripeReconciliationPage() {
           <FileCheck2 className="mx-auto mb-3 size-10 text-muted-foreground/30" />
           <p className="text-muted-foreground">Chaque remboursement Stripe de la période a son avoir</p>
         </div>
+      ) : cards ? (
+        <ul className="space-y-3">
+          {rows.map((r) => (
+            <RefundRow key={r.stripe_refund_id} row={r} pending={pendingId === r.stripe_refund_id} onIssue={handleIssue} asCard />
+          ))}
+        </ul>
       ) : (
         <div className="overflow-x-auto rounded-lg border border-border">
           <table className="w-full">

@@ -24,6 +24,12 @@ const nextConfig: NextConfig = {
         headers: securityHeaders,
       },
       {
+        // Service worker des notifications push (public/sw.js) : toujours revalidé, pour qu'un correctif
+        // arrive au prochain chargement. Portée /admin/ (sous son dossier) : pas de Service-Worker-Allowed.
+        source: "/sw.js",
+        headers: [{ key: "Cache-Control", value: "no-cache" }],
+      },
+      {
         // Réponses JSON de l'API relayées (ou erreurs) : aucune exécution possible même si un jour
         // du HTML passait par le proxy (la CSP à nonce de proxy.ts ne couvre pas /api/*).
         source: "/api/(.*)",

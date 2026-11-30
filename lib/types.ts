@@ -104,7 +104,10 @@ export interface EstimateResult {
   distance_km: number
   volume_m3: number
   helpers_count: number
-  price_ht: number
+  price_ht: number // absent pour un compte entreprise (prix masqué par l'API)
+  // Montant TTC (euros, au centime) et taux (%) : absents avec une API antérieure → lib/price.ts
+  price_ttc?: number
+  vat_rate?: number
 }
 
 // Body vers POST /quotes/ (authentifié) — mirrors Go createQuoteRequest
@@ -128,7 +131,10 @@ export interface SavedQuote {
   distance_km: number
   volume_m3: number
   helpers_count: number
-  price_ht: number
+  price_ht: number // absent pour un compte entreprise (prix masqué par l'API)
+  // Montant TTC (euros, au centime) et taux (%) : absents avec une API antérieure → lib/price.ts
+  price_ttc?: number
+  vat_rate?: number
   status: string
   expires_at: string
   created_at: string
@@ -141,6 +147,8 @@ export interface CreateBookingBody {
   quote_id: string
   scheduled_at: string   // RFC3339, ex: "2026-04-20T09:00:00Z"
   client_comment?: string
+  // Téléphone de contact saisi sur le devis, nettoyé (format phone_fr de l'API)
+  contact_phone?: string
 }
 
 // Réponse complète d'un booking (Go retourne les champs du devis dénormalisés)

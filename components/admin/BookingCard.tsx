@@ -371,8 +371,9 @@ export function BookingCard({
                 </Button>
               </div>
             ) : (
-              <div className="flex items-center justify-between max-lg:flex-wrap max-lg:gap-2">
-                <div className="flex items-baseline gap-4 text-sm max-lg:flex-wrap max-lg:gap-x-3">
+              <div className="flex items-center justify-between max-xl:flex-wrap max-xl:gap-2">
+                {/* max-xl : jusqu'à 1279 px (cartes sur deux colonnes à 1024 px), la mention du prix passe à la ligne */}
+                <div className="flex items-baseline gap-4 text-sm max-xl:flex-wrap max-xl:gap-x-3">
                   <span className="text-muted-foreground">
                     HT{" "}
                     <span className="font-medium text-foreground">

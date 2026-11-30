@@ -9,6 +9,8 @@ import { getCreditNoteRetries, retryCreditNote } from "@/lib/api"
 import { retryErrorMessage } from "@/lib/credit-note-errors"
 import type { CreditNoteRetry, CreditNoteRetryReason, CreditNoteRetryResult } from "@/lib/types"
 import { BackButton } from "@/components/BackButton"
+import { CardDetails, CardField } from "@/components/admin/MobileCard"
+import { useCardLayout } from "@/lib/card-layout"
 
 const QUERY_KEY = ["admin-credit-note-retries"]
 
@@ -68,10 +70,13 @@ function RetryRow({
   retry,
   pending,
   onRetry,
+  asCard = false,
 }: {
   retry: CreditNoteRetry
   pending: boolean
   onRetry: (refundKey: string, confirmedInStripe: boolean) => void
+  // Sous 1024 px : carte (essentiel en haut, détail repliable) au lieu d'une ligne de tableau
+  asCard?: boolean
 }) {
   const [stripeChecked, setStripeChecked] = useState(false)
   const needsStripeCheck = retry.reason === "refund_ambiguous"
@@ -80,6 +85,71 @@ function RetryRow({
     className: "border-border bg-muted text-muted-foreground",
   }
   const checkboxId = `stripe-check-${retry.refund_key}`
+
+  const action = (
+    <div className="space-y-2">
+      {needsStripeCheck && (
+        <label htmlFor={checkboxId} className="flex cursor-pointer items-start gap-2 text-xs max-lg:min-h-11">
+          <input
+            id={checkboxId}
+            type="checkbox"
+            checked={stripeChecked}
+            disabled={pending}
+            onChange={(e) => setStripeChecked(e.target.checked)}
+            className="mt-0.5 shrink-0 accent-primary"
+          />
+          <span>J&apos;ai vérifié dans Stripe que le remboursement a eu lieu</span>
+        </label>
+      )}
+      {(!needsStripeCheck || stripeChecked) && (
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 gap-1.5 px-2.5 text-xs"
+          disabled={pending}
+          onClick={() => onRetry(retry.refund_key, needsStripeCheck)}
+        >
+          {pending ? (
+            <Loader2 className="size-3 animate-spin" />
+          ) : (
+            <RefreshCw className="size-3" />
+          )}
+          Réémettre l&apos;avoir
+        </Button>
+      )}
+    </div>
+  )
+
+  if (asCard) {
+    return (
+      <li className="space-y-3 rounded-lg border border-border p-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="font-mono text-sm font-medium" title={retry.booking_id}>
+              #{retry.booking_id.slice(0, 8).toUpperCase()}
+            </p>
+            <p className="text-xs text-muted-foreground">Créé le {fmtDate(retry.created_at)}</p>
+          </div>
+          <p className="whitespace-nowrap text-base font-semibold tabular-nums">{fmtEuros(retry.amount_cents)}</p>
+        </div>
+        <Badge className={reason.className}>{reason.label}</Badge>
+        <CardDetails>
+          <CardField label="Clé de remboursement">
+            <span className="break-all font-mono text-xs">{retry.refund_key}</span>
+          </CardField>
+          <CardField label="Remboursement Stripe">
+            <span className="break-all font-mono text-xs">{retry.stripe_refund_id || "—"}</span>
+          </CardField>
+          <CardField label="Dernière erreur">
+            <span className="text-xs">{retry.last_error || "—"}</span>
+          </CardField>
+          <CardField label="Tentatives">{retry.attempts}</CardField>
+          <CardField label="Mis à jour le">{fmtDate(retry.updated_at)}</CardField>
+        </CardDetails>
+        {action}
+      </li>
+    )
+  }
 
   return (
     <tr className="border-b border-border/50 align-top transition-colors hover:bg-accent/30">
@@ -117,37 +187,7 @@ function RetryRow({
         {fmtDate(retry.updated_at)}
       </td>
       <td className="min-w-52 py-3">
-        <div className="space-y-2">
-          {needsStripeCheck && (
-            <label htmlFor={checkboxId} className="flex cursor-pointer items-start gap-2 text-xs max-lg:min-h-11">
-              <input
-                id={checkboxId}
-                type="checkbox"
-                checked={stripeChecked}
-                disabled={pending}
-                onChange={(e) => setStripeChecked(e.target.checked)}
-                className="mt-0.5 shrink-0 accent-primary"
-              />
-              <span>J&apos;ai vérifié dans Stripe que le remboursement a eu lieu</span>
-            </label>
-          )}
-          {(!needsStripeCheck || stripeChecked) && (
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7 gap-1.5 px-2.5 text-xs"
-              disabled={pending}
-              onClick={() => onRetry(retry.refund_key, needsStripeCheck)}
-            >
-              {pending ? (
-                <Loader2 className="size-3 animate-spin" />
-              ) : (
-                <RefreshCw className="size-3" />
-              )}
-              Réémettre l&apos;avoir
-            </Button>
-          )}
-        </div>
+        {action}
       </td>
     </tr>
   )
@@ -172,6 +212,7 @@ export default function CreditNotesPage() {
   const queryClient = useQueryClient()
   const [pendingKey, setPendingKey] = useState<string | null>(null)
   const { toasts, push: pushToast } = useToast()
+  const cards = useCardLayout()
 
   const {
     data: retries = [],
@@ -244,6 +285,18 @@ export default function CreditNotesPage() {
           <FileCheck2 className="mx-auto mb-3 size-10 text-muted-foreground/30" />
           <p className="text-muted-foreground">Aucun avoir en attente</p>
         </div>
+      ) : cards ? (
+        <ul className="space-y-3">
+          {retries.map((r) => (
+            <RetryRow
+              key={r.refund_key}
+              retry={r}
+              pending={pendingKey === r.refund_key}
+              onRetry={handleRetry}
+              asCard
+            />
+          ))}
+        </ul>
       ) : (
         <div className="overflow-x-auto rounded-lg border border-border">
           <table className="w-full">

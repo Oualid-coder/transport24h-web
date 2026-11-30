@@ -16,6 +16,11 @@ import {
 import { BackButton } from "@/components/BackButton"
 import { getPricingConfig, getTruckSurcharges, updatePricing, updateTruckSurcharge, getHelpersSurcharges, updateHelpersSurcharge, ApiError } from "@/lib/api"
 import type { PricingConfig, TruckSurcharge, HelpersSurcharge } from "@/lib/types"
+import { useCardLayout } from "@/lib/card-layout"
+
+// Sous 1024 px (useCardLayout) : chaque ligne devient une carte, champ et bouton « Sauvegarder » visibles
+// sans défiler le tableau de côté.
+const CARD_CLASS = "space-y-2 rounded-lg border border-border/60 p-3"
 
 // ── Ligne du tableau ──────────────────────────────────────────────────────────
 
@@ -26,7 +31,7 @@ function formatDistance(row: PricingConfig): string {
   return `${row.distance_min_km} → ${row.distance_max_km} km`
 }
 
-function PricingRow({ row }: { row: PricingConfig }) {
+function PricingRow({ row, asCard = false }: { row: PricingConfig; asCard?: boolean }) {
   const queryClient = useQueryClient()
   const initialValue = row.is_fixed_price
     ? (row.price_fixed ?? 0)
@@ -62,6 +67,74 @@ function PricingRow({ row }: { row: PricingConfig }) {
 
   const isFirstInterval = row.distance_min_km === 0
   const priceUnit = row.is_fixed_price ? "€" : "€ / km"
+  const field = (
+    <div className="flex items-center gap-2">
+      <Input
+        type="number"
+        step="0.01"
+        min="0"
+        value={draft}
+        aria-label={`Prix (${priceUnit}) — ${row.label}`}
+        onChange={(e) => {
+          setDraft(e.target.value)
+          setSaved(false)
+        }}
+        className="h-8 w-28 text-sm"
+      />
+      <span className="text-xs text-muted-foreground whitespace-nowrap">
+        {priceUnit}
+      </span>
+    </div>
+  )
+  const saveButton = (
+    <Button
+      size="sm"
+      variant="outline"
+      onClick={handleSave}
+      disabled={mutation.isPending}
+    >
+      {mutation.isPending ? (
+        <Loader2 className="mr-1.5 size-3.5 animate-spin" />
+      ) : (
+        <Save className="mr-1.5 size-3.5" />
+      )}
+      {saved ? "Enregistré !" : "Sauvegarder"}
+    </Button>
+  )
+  const fixedPriceNotice = (
+    <div className="flex items-start gap-2 rounded-lg border border-green/20 bg-green-light px-3 py-2">
+      <Info className="mt-0.5 size-3.5 shrink-0 text-primary" />
+      <p className="text-xs text-muted-foreground">
+        <span className="font-medium text-foreground">
+          Prix fixe de mise à disposition
+        </span>{" "}
+        — protège contre les abus pour les très courtes distances.
+      </p>
+    </div>
+  )
+
+  if (asCard) {
+    return (
+      <li className={CARD_CLASS}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm font-medium">{row.label}</p>
+          <Badge
+            variant={row.is_fixed_price ? "secondary" : "outline"}
+            className="text-xs"
+          >
+            {row.is_fixed_price ? "Prix fixe" : "Prix / km"}
+          </Badge>
+        </div>
+        <p className="font-mono text-sm text-muted-foreground">{formatDistance(row)}</p>
+        {isFirstInterval && fixedPriceNotice}
+        <div className="flex flex-wrap items-center gap-2">
+          {field}
+          {saveButton}
+        </div>
+        {error && <p className="text-xs text-destructive">{error}</p>}
+      </li>
+    )
+  }
 
   return (
     <>
@@ -79,52 +152,17 @@ function PricingRow({ row }: { row: PricingConfig }) {
           </Badge>
         </td>
         <td className="py-3 pr-4">
-          <div className="flex items-center gap-2">
-            <Input
-              type="number"
-              step="0.01"
-              min="0"
-              value={draft}
-              onChange={(e) => {
-                setDraft(e.target.value)
-                setSaved(false)
-              }}
-              className="h-8 w-28 text-sm"
-            />
-            <span className="text-xs text-muted-foreground whitespace-nowrap">
-              {priceUnit}
-            </span>
-          </div>
+          {field}
         </td>
         <td className="py-3">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={handleSave}
-            disabled={mutation.isPending}
-          >
-            {mutation.isPending ? (
-              <Loader2 className="mr-1.5 size-3.5 animate-spin" />
-            ) : (
-              <Save className="mr-1.5 size-3.5" />
-            )}
-            {saved ? "Enregistré !" : "Sauvegarder"}
-          </Button>
+          {saveButton}
         </td>
       </tr>
 
       {isFirstInterval && (
         <tr>
           <td colSpan={5} className="pb-3 pt-1">
-            <div className="flex items-start gap-2 rounded-lg border border-green/20 bg-green-light px-3 py-2">
-              <Info className="mt-0.5 size-3.5 shrink-0 text-primary" />
-              <p className="text-xs text-muted-foreground">
-                <span className="font-medium text-foreground">
-                  Prix fixe de mise à disposition
-                </span>{" "}
-                — protège contre les abus pour les très courtes distances.
-              </p>
-            </div>
+            {fixedPriceNotice}
           </td>
         </tr>
       )}
@@ -142,7 +180,7 @@ function PricingRow({ row }: { row: PricingConfig }) {
 
 // ── Ligne surcharge camion ────────────────────────────────────────────────────
 
-function TruckSurchargeRow({ row }: { row: TruckSurcharge }) {
+function TruckSurchargeRow({ row, asCard = false }: { row: TruckSurcharge; asCard?: boolean }) {
   const queryClient = useQueryClient()
   const [draft, setDraft] = useState(String(row.surcharge_ht))
   const [saved, setSaved] = useState(false)
@@ -168,6 +206,53 @@ function TruckSurchargeRow({ row }: { row: TruckSurcharge }) {
     if (isNaN(value) || value < 0) return
     mutation.mutate(value)
   }
+  const field = (
+    <div className="flex items-center gap-2">
+      <Input
+        type="number"
+        step="0.01"
+        min="0"
+        value={draft}
+        aria-label={`Surcharge HT (€) — camion ${row.truck_type.replace("m3", " m³")}`}
+        onChange={(e) => {
+          setDraft(e.target.value)
+          setSaved(false)
+        }}
+        className="h-8 w-28 text-sm"
+      />
+      <span className="text-xs text-muted-foreground whitespace-nowrap">
+        € HT
+      </span>
+    </div>
+  )
+  const saveButton = (
+    <Button
+      size="sm"
+      variant="outline"
+      onClick={handleSave}
+      disabled={mutation.isPending}
+    >
+      {mutation.isPending ? (
+        <Loader2 className="mr-1.5 size-3.5 animate-spin" />
+      ) : (
+        <Save className="mr-1.5 size-3.5" />
+      )}
+      {saved ? "Enregistré !" : "Sauvegarder"}
+    </Button>
+  )
+
+  if (asCard) {
+    return (
+      <li className={CARD_CLASS}>
+        <p className="text-sm font-medium">{row.truck_type.replace("m3", " m³")}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          {field}
+          {saveButton}
+        </div>
+        {error && <p className="text-xs text-destructive">{error}</p>}
+      </li>
+    )
+  }
 
   return (
     <>
@@ -176,37 +261,10 @@ function TruckSurchargeRow({ row }: { row: TruckSurcharge }) {
           {row.truck_type.replace("m3", " m³")}
         </td>
         <td className="py-3 pr-4">
-          <div className="flex items-center gap-2">
-            <Input
-              type="number"
-              step="0.01"
-              min="0"
-              value={draft}
-              onChange={(e) => {
-                setDraft(e.target.value)
-                setSaved(false)
-              }}
-              className="h-8 w-28 text-sm"
-            />
-            <span className="text-xs text-muted-foreground whitespace-nowrap">
-              € HT
-            </span>
-          </div>
+          {field}
         </td>
         <td className="py-3">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={handleSave}
-            disabled={mutation.isPending}
-          >
-            {mutation.isPending ? (
-              <Loader2 className="mr-1.5 size-3.5 animate-spin" />
-            ) : (
-              <Save className="mr-1.5 size-3.5" />
-            )}
-            {saved ? "Enregistré !" : "Sauvegarder"}
-          </Button>
+          {saveButton}
         </td>
       </tr>
 
@@ -224,6 +282,7 @@ function TruckSurchargeRow({ row }: { row: TruckSurcharge }) {
 // ── Section surcharges camion ─────────────────────────────────────────────────
 
 function TruckSurchargesCard() {
+  const cards = useCardLayout()
   const { data: surcharges, isLoading, error } = useQuery<TruckSurcharge[]>({
     queryKey: ["admin-truck-surcharges"],
     queryFn: getTruckSurcharges,
@@ -252,7 +311,15 @@ function TruckSurchargesCard() {
           </p>
         )}
 
-        {surcharges && (
+        {surcharges && cards && (
+          <ul className="space-y-3">
+            {surcharges.map((row) => (
+              <TruckSurchargeRow key={row.truck_type} row={row} asCard />
+            ))}
+          </ul>
+        )}
+
+        {surcharges && !cards && (
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>
@@ -277,7 +344,7 @@ function TruckSurchargesCard() {
 
 // ── Ligne surcharge manutentionnaire ─────────────────────────────────────────
 
-function HelpersSurchargeRow({ row }: { row: HelpersSurcharge }) {
+function HelpersSurchargeRow({ row, asCard = false }: { row: HelpersSurcharge; asCard?: boolean }) {
   const queryClient = useQueryClient()
   const [draft, setDraft] = useState(String(row.surcharge_pct))
   const [saved, setSaved] = useState(false)
@@ -306,44 +373,64 @@ function HelpersSurchargeRow({ row }: { row: HelpersSurcharge }) {
 
   const label =
     row.helpers_count === 1 ? "1 manutentionnaire" : `${row.helpers_count} manutentionnaires`
+  const field = (
+    <div className="flex items-center gap-2">
+      <Input
+        type="number"
+        step="1"
+        min="0"
+        max="100"
+        value={draft}
+        aria-label={`Surcharge (%) — ${label}`}
+        onChange={(e) => {
+          setDraft(e.target.value)
+          setSaved(false)
+        }}
+        className="h-8 w-24 text-sm"
+      />
+      <span className="text-xs font-medium text-muted-foreground whitespace-nowrap">
+        %
+      </span>
+    </div>
+  )
+  const saveButton = (
+    <Button
+      size="sm"
+      variant="outline"
+      onClick={handleSave}
+      disabled={mutation.isPending}
+    >
+      {mutation.isPending ? (
+        <Loader2 className="mr-1.5 size-3.5 animate-spin" />
+      ) : (
+        <Save className="mr-1.5 size-3.5" />
+      )}
+      {saved ? "Enregistré !" : "Sauvegarder"}
+    </Button>
+  )
+
+  if (asCard) {
+    return (
+      <li className={CARD_CLASS}>
+        <p className="text-sm font-medium">{label}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          {field}
+          {saveButton}
+        </div>
+        {error && <p className="text-xs text-destructive">{error}</p>}
+      </li>
+    )
+  }
 
   return (
     <>
       <tr className="border-b border-border/50 last:border-0">
         <td className="py-3 pr-4 text-sm font-medium">{label}</td>
         <td className="py-3 pr-4">
-          <div className="flex items-center gap-2">
-            <Input
-              type="number"
-              step="1"
-              min="0"
-              max="100"
-              value={draft}
-              onChange={(e) => {
-                setDraft(e.target.value)
-                setSaved(false)
-              }}
-              className="h-8 w-24 text-sm"
-            />
-            <span className="text-xs font-medium text-muted-foreground whitespace-nowrap">
-              %
-            </span>
-          </div>
+          {field}
         </td>
         <td className="py-3">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={handleSave}
-            disabled={mutation.isPending}
-          >
-            {mutation.isPending ? (
-              <Loader2 className="mr-1.5 size-3.5 animate-spin" />
-            ) : (
-              <Save className="mr-1.5 size-3.5" />
-            )}
-            {saved ? "Enregistré !" : "Sauvegarder"}
-          </Button>
+          {saveButton}
         </td>
       </tr>
 
@@ -361,6 +448,7 @@ function HelpersSurchargeRow({ row }: { row: HelpersSurcharge }) {
 // ── Section surcharges manutentionnaire ──────────────────────────────────────
 
 function HelpersSurchargesCard() {
+  const cards = useCardLayout()
   const { data: surcharges, isLoading, error } = useQuery<HelpersSurcharge[]>({
     queryKey: ["admin-helpers-surcharges"],
     queryFn: getHelpersSurcharges,
@@ -389,7 +477,15 @@ function HelpersSurchargesCard() {
           </p>
         )}
 
-        {surcharges && (
+        {surcharges && cards && (
+          <ul className="space-y-3">
+            {surcharges.map((row) => (
+              <HelpersSurchargeRow key={row.helpers_count} row={row} asCard />
+            ))}
+          </ul>
+        )}
+
+        {surcharges && !cards && (
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>
@@ -415,6 +511,7 @@ function HelpersSurchargesCard() {
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function PricingPage() {
+  const cards = useCardLayout()
   const { data: intervals, isLoading, error } = useQuery<PricingConfig[]>({
     queryKey: ["admin-pricing"],
     queryFn: getPricingConfig,
@@ -458,6 +555,15 @@ export default function PricingPage() {
               distance
             </CardDescription>
           </CardHeader>
+          {cards ? (
+            <CardContent>
+              <ul className="space-y-3">
+                {intervals.map((row) => (
+                  <PricingRow key={row.id} row={row} asCard />
+                ))}
+              </ul>
+            </CardContent>
+          ) : (
           <CardContent className="overflow-x-auto">
             <table className="w-full min-w-[560px]">
               <thead>
@@ -476,6 +582,7 @@ export default function PricingPage() {
               </tbody>
             </table>
           </CardContent>
+          )}
         </Card>
       )}
     </div>
