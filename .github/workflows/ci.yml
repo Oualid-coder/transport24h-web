@@ -1,10 +1,13 @@
 name: CI
 
 on:
+  # Sur main, la CI tourne dans la CD (cd.yml l'appelle par workflow_call et ne déploie
+  # que si elle est verte) : pas de second passage ici pour le même commit.
   push:
-    branches: ["**"]
+    branches-ignore: ["main"]
   pull_request:
     branches: ["**"]
+  workflow_call:
 
 jobs:
   build:

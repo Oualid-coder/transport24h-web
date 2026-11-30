@@ -1,4 +1,40 @@
-# Secrets requis dans GitHub Settings → Secrets → Actions :
+# CD de production.
+#
+# Rien ne part en production (ni images, ni migration, ni `kubectl set image`) sans une
+# CI verte sur le MÊME commit : le job `ci` appelle ci.yml comme workflow réutilisable
+# (GitHub le prend au même commit que ce fichier) et les jobs suivants en dépendent.
+#
+# Déclenchements :
+# - poussée sur main : ci → build-push → deploy, sur le commit poussé (github.sha) ;
+# - manuel (Actions → CD → « Run workflow », branche main, champ vide) : même chaîne
+#   sur la tête de main, pour redéployer sans nouveau commit ;
+# - URGENCE, CI cassée pour une raison étrangère au commit : même bouton, champ
+#   « urgence » = sans-ci. La CI est sautée, le reste est identique ; le run garde la
+#   trace (auteur, valeur saisie, avertissement). Toute autre valeur lance la CI.
+# Une autre branche que main ne déploie jamais (conditions des jobs ci-dessous).
+#
+# Verrou (`concurrency`) : un seul run CD de main à la fois, jamais annulé par le suivant. Un
+# run en attente est remplacé par un plus récent : pour trois poussées rapprochées
+# A, B, C, A se déploie en entier, B est annulé pendant qu'il attend, puis C se déploie
+# (C contient B). Ne pas annuler à la main un run dont le job deploy a commencé.
+#
+# Second verrou, sur le serveur (`flock` dans deployments/deploy-prod.sh) : un
+# déploiement lancé pendant qu'un autre tourne encore sort en erreur sans rien faire.
+#
+# Relance (« Re-run ») : GitHub rejoue le commit d'origine. Les jobs build-push et deploy
+# refusent une relance si ce commit n'est plus la tête de main (un vieux run remettrait
+# d'anciennes images sur un schéma plus récent). Pour redéployer : déclenchement manuel.
+#
+# Retour arrière : jamais automatique. Si le rollout échoue, Kubernetes garde les anciens
+# pods en service. Ensuite, au choix :
+# - corriger puis pousser sur main (voie normale) ;
+# - `git revert` du commit fautif, poussé sur main (repasse par la CI) ;
+# - sur le serveur :
+#     kubectl rollout undo deployment/web -n transport24h
+#     kubectl rollout status deployment/web -n transport24h --timeout=180s
+#
+# Secrets du job deploy (secrets du dépôt ; à déplacer dans un environnement GitHub
+# « production », voir le commentaire du job deploy) :
 # HETZNER_HOST     — IP publique du VPS
 # HETZNER_USER     — utilisateur SSH (ex: root)
 # HETZNER_SSH_KEY  — clé privée SSH (contenu du fichier ~/.ssh/id_rsa)
@@ -10,9 +46,33 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
+    inputs:
+      urgence:
+        description: "URGENCE seulement : écrire sans-ci pour déployer la tête de main sans la CI. Laisser vide sinon."
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  # La référence fait partie du groupe : un « Run workflow » lancé par erreur sur une autre
+  # branche (il ne déploie rien) ne remplace pas un run de main en attente.
+  group: cd-production-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
+  ci:
+    if: ${{ github.ref == 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.urgence == 'sans-ci') }}
+    uses: ./.github/workflows/ci.yml
+
   build-push:
+    needs: ci
+    # `needs` seul ne suffit pas : en urgence le job ci est sauté, et un job dont un
+    # prérequis est sauté l'est aussi sans condition explicite.
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' &&
+      (needs.ci.result == 'success' ||
+      (needs.ci.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.urgence == 'sans-ci')) }}
     runs-on: ubuntu-latest
     permissions:
       packages: write
@@ -23,7 +83,25 @@ jobs:
       DOCKER_BUILD_SUMMARY: "false"
 
     steps:
+      # Première étape : un « Re-run all jobs » d'un vieux run est refusé avant de
+      # reconstruire et de repousser les étiquettes :latest. Le même contrôle est refait
+      # dans deploy, que « Re-run failed jobs » peut relancer seul.
+      - name: Relance — refuser un commit qui n'est plus la tête de main
+        if: ${{ github.run_attempt > 1 }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tete="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
+          if [ "$tete" != "$GITHUB_SHA" ]; then
+            echo "::error::relance refusée : ${GITHUB_SHA} n'est plus la tête de main (${tete}). Pour redéployer : Actions → CD → Run workflow."
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Avertissement — déploiement d'urgence sans CI
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.urgence == 'sans-ci' }}
+        run: echo "::warning::Déploiement d'URGENCE sans CI lancé par ${GITHUB_ACTOR} sur ${GITHUB_SHA}"
 
       - name: Lowercase owner
         run: echo "OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
@@ -51,18 +129,45 @@ jobs:
 
   deploy:
     needs: build-push
+    # Condition explicite : sans elle, le job serait sauté quand ci l'a été (urgence).
+    if: ${{ !cancelled() && needs.build-push.result == 'success' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # A602, à faire à la main : une fois le forfait vérifié, l'environnement GitHub
+    # « production » créé et les quatre secrets HETZNER_* copiés dedans, ajouter ici la
+    # ligne `environment: production` (même indentation que `runs-on`), pas avant.
+    permissions:
+      contents: read
 
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Relance — refuser un commit qui n'est plus la tête de main
+        if: ${{ github.run_attempt > 1 }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tete="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
+          if [ "$tete" != "$GITHUB_SHA" ]; then
+            echo "::error::relance refusée : ${GITHUB_SHA} n'est plus la tête de main (${tete}). Pour redéployer : Actions → CD → Run workflow."
+            exit 1
+          fi
+
       - name: Lowercase owner
         run: echo "OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
 
       # Client ssh du runner à la place d'appleboy/ssh-action (qui télécharge drone-ssh
-      # sans vérification d'intégrité). Même script, exécuté tel quel par le shell distant ;
-      # connexion 30 s et durée 10 min comme avant ; clé en mémoire (ssh-agent) ; empreinte
-      # de l'hôte vérifiée strictement contre le secret HETZNER_KNOWN_HOSTS (aucune
-      # acceptation au premier contact : un serveur inconnu fait échouer l'étape).
+      # sans vérification d'intégrité). Clé en mémoire (ssh-agent) ; empreinte de l'hôte
+      # vérifiée strictement contre le secret HETZNER_KNOWN_HOSTS (aucune acceptation au
+      # premier contact : un serveur inconnu fait échouer l'étape) ; connexion 30 s.
+      # Le script deployments/deploy-prod.sh (celui du commit déployé) est envoyé sur
+      # l'entrée standard d'un bash distant lancé avec `-euo pipefail` : arrêt à la
+      # première erreur, et son code de sortie est celui de l'étape. Durée bornée à
+      # 10 min comme avant (rollout : 180 s au pire).
       - name: Deploy via SSH
+        shell: bash
         run: |
           eval "$(ssh-agent -s)" > /dev/null
           trap 'ssh-agent -k > /dev/null' EXIT
@@ -74,16 +179,14 @@ jobs:
             exit 1
           fi
           printf '%s\n' "$KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
-          timeout 10m ssh -n -o BatchMode=yes -o ConnectTimeout=30 \
+          timeout 10m ssh -o BatchMode=yes -o ConnectTimeout=30 \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
             -o GlobalKnownHostsFile=/dev/null \
-            -l "$SSH_USER" "$SSH_HOST" "$SCRIPT"
+            -l "$SSH_USER" "$SSH_HOST" \
+            "bash -euo pipefail -s -- '$OWNER' '$GITHUB_SHA'" < deployments/deploy-prod.sh
         env:
           SSH_HOST: ${{ secrets.HETZNER_HOST }}
           SSH_USER: ${{ secrets.HETZNER_USER }}
           SSH_KEY: ${{ secrets.HETZNER_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.HETZNER_KNOWN_HOSTS }}
-          SCRIPT: |
-            kubectl set image deployment/web web=ghcr.io/${{ env.OWNER }}/t24h-web:${{ github.sha }} -n transport24h
-            kubectl rollout status deployment/web -n transport24h --timeout=120s
