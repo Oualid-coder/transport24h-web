@@ -14,7 +14,15 @@ import { PasswordInput } from "@/components/PasswordInput"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { register, ApiError } from "@/lib/api"
 import { safeRedirectPath } from "@/lib/safe-redirect"
-import { acceptTermsField, buildRegisterBody, isValidPhone, registerErrorMessage, registeredLoginUrl } from "@/lib/register"
+import {
+  PHONE_HELP,
+  PHONE_INVALID_MESSAGE,
+  acceptTermsField,
+  buildRegisterBody,
+  isValidPhone,
+  registerErrorMessage,
+  registeredLoginUrl,
+} from "@/lib/register"
 import { BackButton } from "@/components/BackButton"
 import { TermsCheckbox } from "@/components/TermsCheckbox"
 import { useState } from "react"
@@ -31,7 +39,7 @@ const registerSchema = z
       .trim()
       // Espaces, points et tirets tolérés : retirés avant l'envoi (buildRegisterBody)
       .refine((v) => !v || isValidPhone(v), {
-        message: "Numéro invalide — ex : 0612345678 ou +33612345678",
+        message: PHONE_INVALID_MESSAGE,
       })
       .optional(),
     password: z
@@ -167,14 +175,17 @@ type RegisterForm = z.infer<typeof registerSchema>
                   type="tel"
                   placeholder="06 12 34 56 78"
                   autoComplete="tel"
+                  inputMode="tel"
                   aria-invalid={!!errors.phone}
+                  aria-describedby="phone-help"
                   {...registerField("phone")}
                 />
-                {errors.phone && (
-                  <p className="text-xs text-destructive">
-                    {errors.phone.message}
-                  </p>
-                )}
+                <p
+                  id="phone-help"
+                  className={`text-xs ${errors.phone ? "text-destructive" : "text-muted-foreground"}`}
+                >
+                  {errors.phone ? errors.phone.message : PHONE_HELP}
+                </p>
               </div>
 
               {/* Mot de passe */}

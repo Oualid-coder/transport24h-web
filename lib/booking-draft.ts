@@ -5,6 +5,7 @@
 // mémoire, qui ne survit qu'à une navigation interne (router.push).
 import * as z from "@/lib/zod"
 import { isValidPhone, normalizePhone } from "@/lib/register"
+export { PHONE_HELP, PHONE_INVALID_MESSAGE } from "@/lib/register"
 import type { TruckType } from "@/lib/types"
 
 export { LEGACY_DRAFT_PARAMS, hasLegacyDraftParams } from "@/lib/legacy-booking-link"
@@ -12,6 +13,13 @@ export { LEGACY_DRAFT_PARAMS, hasLegacyDraftParams } from "@/lib/legacy-booking-
 export const DRAFT_KEY = "booking_draft"
 
 export const COMMENT_MAX = 1000 // borne de l'API (client_comment)
+// Bornes de l'API (billing_address), en caractères, blancs de début et de fin retirés
+export const BILLING_ADDRESS_MIN = 5
+export const BILLING_ADDRESS_MAX = 150
+// Limite de saisie du champ (maxLength, en unités UTF-16 avant normalisation) : large, pour ne pas
+// couper une adresse collée en accents décomposés (« e » + accent : deux unités) ; la règle de
+// l'API (BILLING_ADDRESS_MAX, après NFC) est vérifiée à l'envoi. Sous la borne du brouillon (500).
+export const BILLING_ADDRESS_INPUT_MAX = 3 * BILLING_ADDRESS_MAX
 
 export interface BookingDraft {
   truck: TruckType
@@ -24,6 +32,10 @@ export interface BookingDraft {
   delivery: string
   phone: string
   comment: string
+  // Adresse de facturation saisie par le client sur /booking. Absente tant qu'il n'a pas modifié
+  // le champ (et dans un brouillon écrit par une version antérieure du site) : l'adresse de
+  // facturation est alors l'adresse d'enlèvement, et la suit si elle change.
+  billingAddress?: string
   // Devis enregistré (POST /quotes) dont le prix est affiché sur /booking : réutilisé au
   // rechargement, et clé de l'anti-doublon de l'API (une seule course par devis).
   quoteId?: string
@@ -40,6 +52,8 @@ const draftSchema = z.object({
   delivery: z.string().min(1).max(500),
   phone: z.string().max(40),
   comment: z.string().max(COMMENT_MAX),
+  // Borne large (celle des adresses) : la règle de l'API est vérifiée à l'envoi (billingAddressError)
+  billingAddress: z.string().max(500).optional(),
   quoteId: z.uuid().optional(),
 })
 
@@ -125,13 +139,79 @@ export function clearDraft(storage: DraftStorage | null = sessionStore()): void 
   }
 }
 
-export const PHONE_INVALID_MESSAGE =
-  "Numéro de téléphone invalide : saisissez un numéro français, par exemple 06 12 34 56 78."
-
-// Téléphone de contact envoyé à l'API avec la réservation : nettoyé (espaces, points, tirets),
-// au format de l'API (validateur phone_fr). null si le numéro saisi n'est pas valide.
+// Téléphone de contact envoyé à l'API avec la réservation : nettoyé (espaces, points, tirets,
+// 00 → +), au format de l'API (validateur phone_fr : numéro français ou international +XX…).
+// null si le numéro saisi n'est pas valide.
 export function contactPhone(raw: string): string | null {
   return isValidPhone(raw) ? normalizePhone(raw) : null
+}
+
+// Valeur du champ « Adresse de facturation » : celle du client s'il a modifié le champ, sinon
+// l'adresse d'enlèvement (pré-remplissage), sauf si l'API la refuserait comme adresse de
+// facturation (plus de 150 caractères, hors alphabet latin) : champ vide, la facture portera
+// alors l'adresse de départ.
+export function billingAddressValue(draft: Pick<BookingDraft, "pickup" | "billingAddress">): string {
+  if (draft.billingAddress !== undefined) return draft.billingAddress
+  return billingAddressError(draft.pickup) ? "" : draft.pickup
+}
+
+// Brouillon après une saisie dans le champ. Une valeur identique à l'adresse d'enlèvement n'est pas
+// gardée : le champ est de nouveau considéré comme non modifié.
+export function withBillingAddress(draft: BookingDraft, value: string): BookingDraft {
+  const { billingAddress: _previous, ...rest } = draft
+  void _previous
+  return value.trim() === draft.pickup.trim() ? rest : { ...rest, billingAddress: value }
+}
+
+// Saisie du champ gardée dans le brouillon de l'onglet. Jamais de brouillon recréé : après une
+// réservation envoyée ou une déconnexion (brouillon effacé), une frappe tardive ne le fait pas
+// revenir (le retour arrière proposerait de réserver une seconde fois la même demande).
+export function saveBillingAddress(value: string, storage: DraftStorage | null = sessionStore()): void {
+  const current = loadDraft(storage)
+  if (current) saveDraft(withBillingAddress(current, value), storage)
+}
+
+export const BILLING_ADDRESS_INVALID_MESSAGE =
+  "Adresse de facturation invalide : 5 à 150 caractères, sur une seule ligne."
+export const BILLING_ADDRESS_CHARSET_MESSAGE =
+  "Adresse de facturation invalide : caractère non pris en charge sur la facture, utilisez l'alphabet latin (ex. « Lodz » pour « Łódź »)."
+
+// Caractères de contrôle ou invisibles refusés par l'API (catégories Unicode Cc, Cf, Zl, Zp).
+// new RegExp : les classes \p{…} ne sont pas admises dans un littéral avec la cible ES2017.
+const BILLING_ADDRESS_FORBIDDEN = new RegExp("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]", "u")
+
+// Caractères de Windows-1252, l'encodage des factures PDF (même liste que l'API) : alphabet latin
+// et lettres accentuées d'Europe de l'Ouest et du Nord ; pas de polonais, grec, cyrillique, émojis…
+const BILLING_ADDRESS_CHARSET = /^[\x20-\x7E\xA0-\xFF€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]*$/
+
+// Même règle que l'API, sur la valeur envoyée (blancs de début et de fin retirés, accents
+// décomposés recomposés comme le fait l'API : NFC) : vide = pas d'adresse de facturation (l'adresse
+// d'enlèvement figure sur la facture), sinon une seule ligne de 5 à 150 caractères de l'alphabet
+// latin. null si la valeur est acceptable.
+export function billingAddressError(value: string): string | null {
+  const sent = value.trim().normalize("NFC")
+  if (!sent) return null
+  const length = [...sent].length
+  if (BILLING_ADDRESS_FORBIDDEN.test(sent) || length < BILLING_ADDRESS_MIN || length > BILLING_ADDRESS_MAX)
+    return BILLING_ADDRESS_INVALID_MESSAGE
+  return BILLING_ADDRESS_CHARSET.test(sent) ? null : BILLING_ADDRESS_CHARSET_MESSAGE
+}
+
+// 422 de POST /bookings sur l'adresse de facturation (reconnu au texte : à mettre à jour si l'API
+// change ce message) : affiché sous le champ.
+export function isBillingAddressApiError(status: number, apiMessage: string): boolean {
+  return status === 422 && /^adresse de facturation invalide/i.test(apiMessage.trim())
+}
+
+// Nouveau devis fait dans le même onglet (retour sur l'accueil) : l'adresse de facturation que le
+// client a saisie lui-même est reprise ; un champ non modifié ou vidé suit la nouvelle adresse
+// d'enlèvement.
+export function carriedBillingAddress(
+  previous: Pick<BookingDraft, "billingAddress"> | null,
+  pickup: string,
+): string | undefined {
+  const own = previous?.billingAddress
+  return own && own.trim() && own.trim() !== pickup.trim() ? own : undefined
 }
 
 // Un devis enregistré n'est repris que s'il est encore réservable : actif et pas sur le point

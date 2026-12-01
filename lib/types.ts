@@ -149,6 +149,9 @@ export interface CreateBookingBody {
   client_comment?: string
   // Téléphone de contact saisi sur le devis, nettoyé (format phone_fr de l'API)
   contact_phone?: string
+  // Adresse de facturation (une ligne, 5 à 150 caractères) ; absente : l'adresse d'enlèvement
+  // figure sur la facture. Ignorée sans erreur par une API antérieure.
+  billing_address?: string
 }
 
 // Réponse complète d'un booking (Go retourne les champs du devis dénormalisés)
@@ -171,6 +174,8 @@ export interface Booking {
   scheduled_at: string
   client_comment?: string
   client_phone?: string
+  // Adresse de facturation donnée à la réservation ; absente si la course n'en a pas (ou API antérieure)
+  billing_address?: string
   created_at: string
   updated_at: string
   // Course payée ou débit en cours (domain.IsPriceLocked de l'API, jamais pour une course B2B).

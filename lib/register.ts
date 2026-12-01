@@ -10,16 +10,32 @@ import { errorMessage } from "@/lib/error-message"
 // Case obligatoire « 18 ans + CGV + politique de confidentialité », identique sur tous les formulaires
 export const acceptTermsField = z.literal(true, { error: TERMS_REQUIRED_MESSAGE })
 
-// Même règle que l'API (validateur phone_fr), appliquée au numéro nettoyé
-export const PHONE_FR_REGEX = /^(0|\+33)[1-9][0-9]{8}$/
+// Même règle que l'API (validateur phone_fr : inscription et téléphone de contact d'une réservation),
+// appliquée au numéro nettoyé. France par défaut : un numéro sans indicatif est français (0X…) ;
+// +33 suivi de 9 chiffres ; +1 (Amérique du Nord) suivi de 10 chiffres ; tout autre pays au format
+// +XX… (E.164 : + puis 8 à 15 chiffres, le premier non nul).
+export const PHONE_REGEX = /^(0[1-9][0-9]{8}|\+33[1-9][0-9]{8}|\+1[0-9]{10}|\+(?!33)[2-9][0-9]{7,14})$/
 
-// Retire espaces (y compris insécables), points et tirets : "06 12-34.56 78" → "0612345678"
+// Aide à la saisie et erreur, communes aux formulaires qui appliquent cette règle
+export const PHONE_HELP = "Numéro français, ou international au format +XX… (ex. +32 470 12 34 56)."
+export const PHONE_INVALID_MESSAGE = `Numéro de téléphone invalide. ${PHONE_HELP}`
+
+// Séparateurs retirés par l'API (phoneSeparators), ni plus ni moins : espace, tabulation, espaces
+// insécable, fine et fine insécable, tiret insécable, marques de direction invisibles d'un
+// copier-coller depuis les contacts d'un téléphone, point, tiret.
+const PHONE_SEPARATORS = /[ \t\u00a0\u2009\u202f\u2011\u200e\u200f\u202a-\u202e\u2066-\u2069.\-]/g
+
+// Nettoyage de l'API : séparateurs retirés, 00 en tête converti en + s'il est suivi d'au moins
+// 10 caractères : "06 12-34.56 78" → "0612345678", "0044 20 7946 0958" → "+442079460958" ;
+// "00612345678" (mobile français avec un 0 en trop) reste tel quel, donc refusé.
+// Parenthèses, lettres et autres signes ne sont pas retirés : le numéro est alors refusé.
 export function normalizePhone(raw: string): string {
-  return raw.replace(/[\s.\-]/g, "")
+  const s = raw.trim().replace(PHONE_SEPARATORS, "")
+  return s.startsWith("00") && s.length - 2 >= 10 ? `+${s.slice(2)}` : s
 }
 
 export function isValidPhone(raw: string): boolean {
-  return PHONE_FR_REGEX.test(normalizePhone(raw))
+  return PHONE_REGEX.test(normalizePhone(raw))
 }
 
 export interface RegisterFormValues {
@@ -84,7 +100,7 @@ export function registerErrorMessage(status: number, apiMessage: string): string
     // Le champ apparaît sous la forme 'registerRequest.Phone' et/ou 'Phone'
     const has = (field: string) => new RegExp(`[.']${field}'`).test(apiMessage)
     if (has("Phone"))
-      return "Numéro de téléphone invalide — ex : 0612345678 ou +33612345678."
+      return PHONE_INVALID_MESSAGE
     if (has("Email")) return "Adresse e-mail invalide."
     if (has("Password"))
       return "Mot de passe invalide — 8 caractères minimum."
