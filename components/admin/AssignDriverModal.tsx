@@ -82,7 +82,8 @@ export function AssignDriverModal({
         {/* En-tête */}
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
           <DialogTitle className="font-semibold">{title}</DialogTitle>
-          <div className="flex items-center gap-2">
+          {/* max-lg:gap-4 : la croix (marge négative de -2.5 sur téléphone) ne chevauche pas « Ajouter CDI » */}
+          <div className="flex items-center gap-2 max-lg:gap-4">
             <Button
               size="sm"
               variant="outline"

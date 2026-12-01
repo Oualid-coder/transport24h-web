@@ -44,3 +44,22 @@ test("route : coordonnée en pleine précision proche de 0 acceptée", () => {
   const sp = new URLSearchParams({ from_lat: v, from_lng: "2.35", to_lat: "48.85", to_lng: `-${v}` })
   assert.notEqual(parseRouteParams(sp), null)
 })
+
+test("route : corps JSON du POST (coordonnées hors de l'URL), même validation que la query", async () => {
+  const { parseRouteBody } = await import("../lib/route-params")
+  assert.deepEqual(parseRouteBody({ from_lat: 48.8566, from_lng: 2.3522, to_lat: 45.764, to_lng: 4.8357 }), {
+    fromLat: 48.8566, fromLng: 2.3522, toLat: 45.764, toLng: 4.8357,
+  })
+  const good = { from_lat: 48.8566, from_lng: 2.3522, to_lat: 45.764, to_lng: 4.8357 }
+  for (const bad of [
+    null, "x", 12, [], [good], {},
+    { ...good, from_lat: "48.8566" }, // chaîne : refusée
+    { ...good, from_lat: 91 },
+    { ...good, to_lng: Number.NaN },
+    { ...good, extra: 1 },
+    { from_lat: 1, from_lng: 2, to_lat: 3 },
+    { ...good, via: { lat: 1 } },
+  ]) {
+    assert.equal(parseRouteBody(bad), null, JSON.stringify(bad))
+  }
+})

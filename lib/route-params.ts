@@ -31,3 +31,15 @@ export function parseRouteParams(sp: URLSearchParams): RoutePoints | null {
 export function osrmRoutePath(p: RoutePoints): string {
   return `/route/v1/driving/${p.fromLng},${p.fromLat};${p.toLng},${p.toLat}?overview=full&geometries=geojson`
 }
+
+// Corps JSON de POST /api/route : { from_lat, from_lng, to_lat, to_lng }, quatre nombres, rien d'autre.
+// Les coordonnées d'une adresse ne passent pas par l'URL (journaux d'accès) ; même validation que la query.
+export function parseRouteBody(body: unknown): RoutePoints | null {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return null
+  const sp = new URLSearchParams()
+  for (const [key, value] of Object.entries(body)) {
+    if (typeof value !== "number" || !Number.isFinite(value)) return null
+    sp.append(key, String(value))
+  }
+  return parseRouteParams(sp)
+}

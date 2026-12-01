@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import { LogOut } from "lucide-react"
 import { buttonVariants } from "@/components/ui/button"
 import { logout } from "@/lib/api"
+import { logoutAndClearDraft } from "@/lib/booking-draft"
 
 interface NavActionsProps {
   isLoggedIn: boolean
@@ -15,7 +16,8 @@ export function NavActions({ isLoggedIn, role }: NavActionsProps) {
   const router = useRouter()
 
   const handleLogout = async () => {
-    await logout()
+    // Le brouillon de réservation ne reste pas dans l'onglet après la déconnexion
+    await logoutAndClearDraft(logout)
     router.push("/login")
   }
 

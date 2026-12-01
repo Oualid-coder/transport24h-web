@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic"
 import Image from "next/image"
+import { useRouter } from "next/navigation"
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import {
@@ -14,7 +15,7 @@ import {
   Users,
 } from "lucide-react"
 
-import { buttonVariants } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Slider } from "@/components/ui/slider"
@@ -24,6 +25,8 @@ import { AddressInput } from "@/components/AddressInput"
 import { DecorativeBlobs } from "@/components/DecorativeBlobs"
 import { getQuoteEstimate } from "@/lib/api"
 import { isQuotablePoint } from "@/lib/address-search"
+import { COMMENT_MAX, PHONE_INVALID_MESSAGE, contactPhone, saveDraft } from "@/lib/booking-draft"
+import { priceAmounts, priceLines } from "@/lib/price"
 import { TRUCK_VOLUME } from "@/lib/types"
 import type { GeoPoint, TruckType } from "@/lib/types"
 import { useRole } from "@/components/RoleProvider"
@@ -43,11 +46,13 @@ const TRUCKS: { type: TruckType; label: string; image: string }[] = [
 export default function HomePage() {
   const role = useRole()
   const isB2b = role === "b2b"
+  const router = useRouter()
   const [truckType, setTruckType] = useState<TruckType>("12m3")
   const [handlers, setHandlers] = useState(1)
   const [origin, setOrigin] = useState<GeoPoint | null>(null)
   const [destination, setDestination] = useState<GeoPoint | null>(null)
   const [phone, setPhone] = useState("")
+  const [phoneInvalid, setPhoneInvalid] = useState(false)
   const [comment, setComment] = useState("")
   const [hazmatAcknowledged, setHazmatAcknowledged] = useState(false)
 
@@ -70,6 +75,37 @@ export default function HomePage() {
     enabled: quoteReady,
     staleTime: 60_000,
   })
+
+  // Particulier (ou visiteur non connecté) : le TTC est le prix principal. Compte entreprise :
+  // l'API masque le prix, rien n'est affiché (comme avant).
+  const amounts = !isB2b && quote ? priceAmounts(quote) : null
+  const price = amounts ? priceLines(amounts) : null
+
+  // Le brouillon (adresses, téléphone, commentaire) part dans le stockage de l'onglet, jamais dans
+  // l'URL (audit A900). Navigation complète si le stockage a pris le brouillon (le retour arrière
+  // retrouve le formulaire) ; sinon navigation interne, seule à conserver le repli en mémoire.
+  const handleReserve = () => {
+    if (!origin || !destination) return
+    const cleanPhone = contactPhone(phone)
+    if (!cleanPhone) {
+      setPhoneInvalid(true)
+      return
+    }
+    const stored = saveDraft({
+      truck: truckType,
+      handlers,
+      pickupLat: origin.lat,
+      pickupLng: origin.lng,
+      pickup: origin.address,
+      deliveryLat: destination.lat,
+      deliveryLng: destination.lng,
+      delivery: destination.address,
+      phone: cleanPhone,
+      comment,
+    })
+    if (stored) window.location.assign("/booking")
+    else router.push("/booking")
+  }
 
   return (
     <>
@@ -263,8 +299,19 @@ export default function HomePage() {
                       type="tel"
                       placeholder="06 12 34 56 78"
                       value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
+                      autoComplete="tel"
+                      aria-invalid={phoneInvalid}
+                      aria-describedby={phoneInvalid ? "phone-error" : undefined}
+                      onChange={(e) => {
+                        setPhone(e.target.value)
+                        setPhoneInvalid(false)
+                      }}
                     />
+                    {phoneInvalid && (
+                      <p id="phone-error" className="text-xs text-destructive">
+                        {PHONE_INVALID_MESSAGE}
+                      </p>
+                    )}
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="comment">
@@ -278,6 +325,7 @@ export default function HomePage() {
                       placeholder="Prestation standard : trottoir à trottoir. Si l'accès est compliqué (rue étroite, stationnement difficile, étage sans ascenseur pour des objets encombrants), décrivez-le ici pour un ajustement du prix avant confirmation du paiement."
                       value={comment}
                       onChange={(e) => setComment(e.target.value)}
+                      maxLength={COMMENT_MAX}
                       rows={3}
                     />
                   </div>
@@ -314,14 +362,19 @@ export default function HomePage() {
                     </div>
                   ) : quote ? (
                     <div className="space-y-4">
-                      {!isB2b && (
-                        <div className="flex items-end justify-between">
-                          <span className="text-sm text-muted-foreground">
-                            Prix HT
-                          </span>
-                          <span className="text-3xl font-bold text-primary">
-                            {quote.price_ht.toFixed(2)} €
-                          </span>
+                      {price && (
+                        <div>
+                          <div className="flex items-end justify-between">
+                            <span className="text-sm text-muted-foreground">
+                              {price.label}
+                            </span>
+                            <span className="text-3xl font-bold text-primary">
+                              {price.main}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-right text-xs text-muted-foreground">
+                            {price.secondary}
+                          </p>
                         </div>
                       )}
                       <div className="space-y-1 text-xs text-muted-foreground">
@@ -367,21 +420,21 @@ export default function HomePage() {
                           </span>
                         </label>
                       </div>
-                      {phone && hazmatAcknowledged ? (
-                        <a
-                          href={`/booking?truck=${truckType}&handlers=${handlers}&pickupLat=${origin?.lat}&pickupLng=${origin?.lng}&pickup=${encodeURIComponent(origin?.address ?? "")}&deliveryLat=${destination?.lat}&deliveryLng=${destination?.lng}&delivery=${encodeURIComponent(destination?.address ?? "")}&phone=${encodeURIComponent(phone)}&comment=${encodeURIComponent(comment)}`}
-                          className={buttonVariants({ className: "w-full" })}
-                        >
-                          Réserver maintenant
-                          <ArrowRight className="ml-2 size-4" />
-                        </a>
-                      ) : (
-                        <span className={buttonVariants({ className: "w-full opacity-50 pointer-events-none" })}>
-                          Réserver maintenant
-                          <ArrowRight className="ml-2 size-4" />
-                        </span>
+                      <Button
+                        type="button"
+                        className="w-full"
+                        disabled={!phone.trim() || !hazmatAcknowledged}
+                        onClick={handleReserve}
+                      >
+                        Réserver maintenant
+                        <ArrowRight className="ml-2 size-4" />
+                      </Button>
+                      {phoneInvalid && (
+                        <p role="alert" className="text-center text-xs text-destructive">
+                          {PHONE_INVALID_MESSAGE}
+                        </p>
                       )}
-                      {!phone && (
+                      {!phone.trim() && (
                         <p className="text-center text-xs text-muted-foreground">
                           Renseignez votre numéro pour continuer
                         </p>
