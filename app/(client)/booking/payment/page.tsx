@@ -262,6 +262,15 @@ function CheckoutForm({
               <p className="font-medium">{booking.delivery_address}</p>
             </div>
           </div>
+          {booking.billing_address && (
+            <div className="flex items-start gap-2.5">
+              <MapPin className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+              <div>
+                <p className="text-xs text-muted-foreground">Adresse de facturation</p>
+                <p className="break-words font-medium">{booking.billing_address}</p>
+              </div>
+            </div>
+          )}
           <div className="flex items-center gap-2.5">
             <Calendar className="size-3.5 shrink-0 text-muted-foreground" />
             <p className="font-medium capitalize">{scheduledDate}</p>

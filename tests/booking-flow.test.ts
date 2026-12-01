@@ -124,6 +124,52 @@ test("POST /bookings : contact_phone dans le corps ; aucune URL du parcours ne p
   for (const u of urls) assert.doesNotMatch(u, /0612345678|phone|Paix|pickup|comment|digicode/i)
 })
 
+test("POST /bookings : adresse de facturation dans le corps (billing_address), absente si vide", () => {
+  const at = "2026-12-05T09:00:00+01:00"
+  assert.deepEqual(buildBookingBody(DRAFT, Q1, at, "+32470123456", "  Dupont SPRL, Rue de la Loi 16, 1000 Bruxelles  "), {
+    quote_id: Q1, scheduled_at: at, client_comment: DRAFT.comment, contact_phone: "+32470123456",
+    billing_address: "Dupont SPRL, Rue de la Loi 16, 1000 Bruxelles",
+  })
+  // vide ou blancs : champ absent (l'API retient l'adresse d'enlèvement)
+  for (const empty of ["", "   "]) {
+    const body = buildBookingBody(DRAFT, Q1, at, "0612345678", empty)
+    assert.equal("billing_address" in body, false)
+    assert.equal(JSON.stringify(body).includes("billing"), false)
+  }
+})
+
+test("devis enregistré : une saisie faite pendant sa création (adresse de facturation) n'est pas écrasée", async () => {
+  let stored: BookingDraft | null = DRAFT
+  const saved: BookingDraft[] = []
+  const q = await ensureSavedQuote(DRAFT, {
+    getQuoteById: async () => { throw new Error("inattendu") },
+    // le client modifie le champ pendant l'appel POST /quotes
+    createSavedQuote: async () => { stored = { ...DRAFT, billingAddress: "1 rue X, 59000 Lille" }; return quote(Q2) },
+    load: () => stored,
+    save: (d) => void saved.push(d),
+  })
+  assert.equal(q.id, Q2)
+  assert.deepEqual(saved, [{ ...DRAFT, billingAddress: "1 rue X, 59000 Lille", quoteId: Q2 }])
+  // devis expiré oublié : l'adresse de facturation saisie reste dans le brouillon
+  const kept: BookingDraft[] = []
+  forgetSavedQuote(DRAFT, () => saved[0]!, (d) => void kept.push(d))
+  assert.deepEqual(kept, [{ ...DRAFT, billingAddress: "1 rue X, 59000 Lille" }])
+})
+
+test("devis enregistré : un brouillon effacé pendant sa création (déconnexion) n'est pas recréé", async () => {
+  let stored: BookingDraft | null = DRAFT
+  const saved: BookingDraft[] = []
+  const q = await ensureSavedQuote(DRAFT, {
+    getQuoteById: async () => { throw new Error("inattendu") },
+    // déconnexion pendant l'appel POST /quotes : brouillon effacé
+    createSavedQuote: async () => { stored = null; return quote(Q2) },
+    load: () => stored,
+    save: (d) => void saved.push(d),
+  })
+  assert.equal(q.id, Q2)
+  assert.deepEqual(saved, [])
+})
+
 test("page de paiement : une course qui n'est plus à payer renvoie vers la confirmation", () => {
   const id = "aaaaaaaa-0000-4000-8000-00000000000a"
   for (const status of ["awaiting_payment", "payment_failed", "payment_processing"]) {

@@ -25,7 +25,15 @@ import { AddressInput } from "@/components/AddressInput"
 import { DecorativeBlobs } from "@/components/DecorativeBlobs"
 import { getQuoteEstimate } from "@/lib/api"
 import { isQuotablePoint } from "@/lib/address-search"
-import { COMMENT_MAX, PHONE_INVALID_MESSAGE, contactPhone, saveDraft } from "@/lib/booking-draft"
+import {
+  COMMENT_MAX,
+  PHONE_HELP,
+  PHONE_INVALID_MESSAGE,
+  carriedBillingAddress,
+  contactPhone,
+  loadDraft,
+  saveDraft,
+} from "@/lib/booking-draft"
 import { priceAmounts, priceLines } from "@/lib/price"
 import { TRUCK_VOLUME } from "@/lib/types"
 import type { GeoPoint, TruckType } from "@/lib/types"
@@ -102,6 +110,8 @@ export default function HomePage() {
       delivery: destination.address,
       phone: cleanPhone,
       comment,
+      // Adresse de facturation déjà saisie par le client dans cet onglet (retour sur le devis)
+      billingAddress: carriedBillingAddress(loadDraft(), origin.address),
     })
     if (stored) window.location.assign("/booking")
     else router.push("/booking")
@@ -300,18 +310,20 @@ export default function HomePage() {
                       placeholder="06 12 34 56 78"
                       value={phone}
                       autoComplete="tel"
+                      inputMode="tel"
                       aria-invalid={phoneInvalid}
-                      aria-describedby={phoneInvalid ? "phone-error" : undefined}
+                      aria-describedby="phone-help"
                       onChange={(e) => {
                         setPhone(e.target.value)
                         setPhoneInvalid(false)
                       }}
                     />
-                    {phoneInvalid && (
-                      <p id="phone-error" className="text-xs text-destructive">
-                        {PHONE_INVALID_MESSAGE}
-                      </p>
-                    )}
+                    <p
+                      id="phone-help"
+                      className={`text-xs ${phoneInvalid ? "text-destructive" : "text-muted-foreground"}`}
+                    >
+                      {phoneInvalid ? PHONE_INVALID_MESSAGE : PHONE_HELP}
+                    </p>
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="comment">
