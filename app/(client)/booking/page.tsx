@@ -16,12 +16,18 @@ import { errorMessage } from "@/lib/error-message"
 import { BackButton } from "@/components/BackButton"
 import { useRole } from "@/components/RoleProvider"
 import {
+  BILLING_ADDRESS_INPUT_MAX,
+  PHONE_HELP,
   PHONE_INVALID_MESSAGE,
+  billingAddressError,
+  isBillingAddressApiError,
+  billingAddressValue,
   clearDraft,
   contactPhone,
   draftFromLegacyQuery,
   hasLegacyDraftParams,
   loadDraft,
+  saveBillingAddress,
   saveDraft,
   type BookingDraft,
 } from "@/lib/booking-draft"
@@ -51,6 +57,8 @@ export default function BookingPage() {
   const [draft, setDraft] = useState<BookingDraft | null | undefined>(null)
   const [phone, setPhone] = useState("")
   const [phoneInvalid, setPhoneInvalid] = useState(false)
+  const [billing, setBilling] = useState("")
+  const [billingError, setBillingError] = useState<string | null>(null)
   const [scheduledAt, setScheduledAt] = useState("")
   const [scheduledTime, setScheduledTime] = useState("09:00")
   const [loading, setLoading] = useState(false)
@@ -88,7 +96,10 @@ export default function BookingPage() {
     const saved = loadDraft()
     // eslint-disable-next-line react-hooks/set-state-in-effect -- état lu d'un système externe (sessionStorage)
     setDraft(saved ?? undefined)
-    if (saved) setPhone(saved.phone)
+    if (saved) {
+      setPhone(saved.phone)
+      setBilling(billingAddressValue(saved))
+    }
   }, [router])
 
   // Page restaurée par le retour arrière après une réservation réussie : le brouillon a été
@@ -128,6 +139,11 @@ export default function BookingPage() {
       setPhoneInvalid(true)
       return
     }
+    const billingProblem = billingAddressError(billing)
+    if (billingProblem) {
+      setBillingError(billingProblem)
+      return
+    }
     if (!submitLock.tryAcquire()) return
     setLoading(true)
     setError(null)
@@ -143,7 +159,7 @@ export default function BookingPage() {
     const scheduledAtRFC3339 = `${scheduledAt}T${scheduledTime}:00${sign}${hh}:${mm}`
 
     try {
-      const booking = await createBooking(buildBookingBody(draft, quote.id, scheduledAtRFC3339, cleanPhone))
+      const booking = await createBooking(buildBookingBody(draft, quote.id, scheduledAtRFC3339, cleanPhone, billing))
 
       // Succès : le brouillon est effacé et le bouton reste inactif pendant la navigation
       // (le verrou n'est pas rendu : aucun second envoi possible).
@@ -180,8 +196,21 @@ export default function BookingPage() {
         // le bouton reste inactif (aucun devis valide).
         return
       }
+      // 422 sur l'adresse de facturation : message de l'API sous le champ
+      if (err instanceof ApiError && isBillingAddressApiError(err.status, err.message)) {
+        setBillingError(errorMessage(err, "Adresse de facturation invalide."))
+        return
+      }
       setError(errorMessage(err, "Une erreur est survenue. Veuillez réessayer."))
     }
+  }
+
+  // Chaque saisie est gardée dans le brouillon de l'onglet (relu du stockage : il porte le devis
+  // enregistré), pour survivre au rechargement.
+  const handleBillingChange = (value: string) => {
+    setBilling(value)
+    setBillingError(null)
+    saveBillingAddress(value)
   }
 
   const tomorrow = new Date()
@@ -261,6 +290,12 @@ export default function BookingPage() {
                   <p className="font-medium">{draft.comment}</p>
                 </div>
               )}
+              <div className="col-span-2" data-testid="summary-billing">
+                <p className="text-xs text-muted-foreground">Adresse de facturation</p>
+                <p className="break-words font-medium">
+                  {billing.trim() || `${draft.pickup} (adresse de départ)`}
+                </p>
+              </div>
             </div>
 
             {/* Prix du devis enregistré : celui de la course qui sera créée */}
@@ -323,7 +358,7 @@ export default function BookingPage() {
         <form onSubmit={handleSubmit} className="space-y-4">
           <Card>
             <CardHeader>
-              <CardTitle className="text-sm">Téléphone, date et heure souhaitées</CardTitle>
+              <CardTitle className="text-sm">Téléphone, adresse de facturation, date et heure souhaitées</CardTitle>
             </CardHeader>
             <CardContent className="grid grid-cols-2 gap-4">
               <div className="col-span-2 space-y-1.5">
@@ -332,6 +367,7 @@ export default function BookingPage() {
                   id="contact-phone"
                   type="tel"
                   autoComplete="tel"
+                  inputMode="tel"
                   placeholder="06 12 34 56 78"
                   value={phone}
                   aria-invalid={phoneInvalid}
@@ -349,7 +385,30 @@ export default function BookingPage() {
                 >
                   {phoneInvalid
                     ? PHONE_INVALID_MESSAGE
-                    : "Utilisé pour vous joindre au sujet de ce transport."}
+                    : `Utilisé pour vous joindre au sujet de ce transport. ${PHONE_HELP}`}
+                </p>
+              </div>
+              <div className="col-span-2 space-y-1.5">
+                <Label htmlFor="billing-address">Adresse de facturation</Label>
+                <Input
+                  id="billing-address"
+                  type="text"
+                  autoComplete="billing street-address"
+                  maxLength={BILLING_ADDRESS_INPUT_MAX}
+                  value={billing}
+                  aria-invalid={!!billingError}
+                  aria-describedby="billing-address-help"
+                  onChange={(e) => handleBillingChange(e.target.value)}
+                />
+                <p
+                  id="billing-address-help"
+                  role={billingError ? "alert" : undefined}
+                  className={`text-xs ${billingError ? "text-destructive" : "text-muted-foreground"}`}
+                >
+                  {billingError ??
+                    (billing.trim()
+                      ? "Elle figurera sur votre facture. Pré-remplie avec l'adresse de départ : modifiez-la si besoin."
+                      : "Champ vide : votre facture portera l'adresse de départ.")}
                 </p>
               </div>
               <div className="space-y-1.5">

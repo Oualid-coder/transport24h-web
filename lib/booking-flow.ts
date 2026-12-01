@@ -48,7 +48,10 @@ export async function ensureSavedQuote(draft: BookingDraft, deps: QuoteDeps): Pr
     helpers_count: draft.handlers,
     truck_type: draft.truck,
   })
-  ;(deps.save ?? saveDraft)({ ...draft, quoteId: quote.id })
+  // Brouillon relu après l'appel : une saisie faite entre-temps sur /booking (adresse de
+  // facturation) n'est pas écrasée ; un brouillon effacé entre-temps (déconnexion) n'est pas recréé.
+  const current = (deps.load ?? loadDraft)()
+  if (current) (deps.save ?? saveDraft)({ ...current, quoteId: quote.id })
   return quote
 }
 
@@ -76,19 +79,25 @@ export function quoteRenewedMessage(previousTtcCents: number | null, nextTtcCent
     : "Votre devis avait expiré : il a été renouvelé. Vérifiez le prix ci-dessus, puis validez de nouveau."
 }
 
-// Corps de POST /bookings : le téléphone de contact part dans le corps, jamais dans une URL.
+// Corps de POST /bookings : le téléphone de contact et l'adresse de facturation partent dans le
+// corps, jamais dans une URL. Adresse de facturation vide : champ absent, l'API retient alors
+// l'adresse d'enlèvement (comme avant ce champ).
 export function buildBookingBody(
   draft: Pick<BookingDraft, "comment">,
   quoteId: string,
   scheduledAt: string,
   phone: string,
+  billingAddress: string = "",
 ): CreateBookingBody {
-  return {
+  const body: CreateBookingBody = {
     quote_id: quoteId,
     scheduled_at: scheduledAt,
     client_comment: draft.comment || undefined,
     contact_phone: phone,
   }
+  const billing = billingAddress.trim()
+  if (billing) body.billing_address = billing
+  return body
 }
 
 // Page suivante : seule la référence technique de la course figure dans l'URL.

@@ -106,6 +106,11 @@ export function BookingCardClient({ booking }: { booking: Booking }) {
               {booking.delivery_address}
             </span>
           </div>
+          {booking.billing_address && (
+            <p className="break-words text-xs text-muted-foreground" data-testid="card-billing">
+              Adresse de facturation : {booking.billing_address}
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
           <span className="flex items-center gap-1">
