@@ -13,6 +13,7 @@ import type { Booking, BookingStatus, CancellationResult } from "@/lib/types"
 import { cancelBooking, ApiError } from "@/lib/api"
 import { errorMessage } from "@/lib/error-message"
 import { useRole } from "@/components/RoleProvider"
+import { cancelTier } from "@/lib/cancel-tier"
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -28,13 +29,6 @@ function sentence(msg: string): string {
   return t ? t.charAt(0).toUpperCase() + t.slice(1) : t
 }
 
-function refundTier(scheduledAt: string): 0 | 50 | 100 {
-  const hoursUntil = (new Date(scheduledAt).getTime() - Date.now()) / 3_600_000
-  if (hoursUntil > 24) return 100
-  if (hoursUntil > 2) return 50
-  return 0
-}
-
 // ── composant ─────────────────────────────────────────────────────────────────
 
 interface Props {
@@ -47,7 +41,10 @@ interface Props {
 export function CancelBookingModal({ open, booking, onClose, onCancelled }: Props) {
   const isB2b = useRole() === "b2b"
   const isPaid = !isB2b && PAID_STATUSES.has(booking.status)
-  const pct: 0 | 50 | 100 = isPaid ? refundTier(booking.scheduled_at) : 0
+  // Une seule lecture de l'horloge pour le palier et « après l'heure »
+  const tier = isPaid ? cancelTier(booking.scheduled_at) : null
+  const pct: 0 | 50 | 100 = tier?.pct ?? 0
+  const past = tier?.past ?? false
   const estimatedEuros = (booking.price_ttc ?? 0) * pct / 100
 
   const mutation = useMutation<CancellationResult, Error>({
@@ -177,7 +174,16 @@ export function CancelBookingModal({ open, booking, onClose, onCancelled }: Prop
                         TTC.
                       </p>
                     )}
-                    {pct === 0 && (
+                    {pct === 0 && past && (
+                      <p>
+                        L&apos;heure prévue de la course est{" "}
+                        <span className="font-medium text-foreground">passée</span> —
+                        conformément aux CGV,{" "}
+                        <span className="font-medium text-foreground">aucun remboursement</span>{" "}
+                        ne sera effectué.
+                      </p>
+                    )}
+                    {pct === 0 && !past && (
                       <p>
                         La course est dans{" "}
                         <span className="font-medium text-foreground">moins de 2 h</span> —

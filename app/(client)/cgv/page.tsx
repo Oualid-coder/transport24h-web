@@ -66,19 +66,13 @@ export default function CGVPage() {
 
         <section className="space-y-3">
           <h2 className="text-lg font-semibold">3. Tarifs et TVA</h2>
+          {/* Texte décidé par le client (2026-12-02), repris mot pour mot */}
           <p className="text-muted-foreground leading-relaxed">
-            Les prix affichés sur le site sont exprimés en euros hors taxes (HT).
-            La TVA au taux légal en vigueur (20 %) est ajoutée lors de la confirmation
-            de réservation. TRANSPORT24H.FR est assujettie à la TVA — numéro
-            intracommunautaire : FR74 992 485 623.
+            Les prix sont indiqués toutes taxes comprises (TTC) pour les clients particuliers
+            et hors taxes (HT) pour les clients professionnels. Le prix affiché au moment de
+            la réservation est le prix facturé, sous réserve des cas de modification prévus
+            aux présentes conditions.
           </p>
-          <p className="text-muted-foreground leading-relaxed">
-            Les tarifs sont calculés en temps réel selon la distance du trajet, le volume
-            du véhicule sélectionné et le nombre de manutentionnaires. Le prix affiché est
-            le prix définitif — aucun supplément n&apos;est facturé sans accord préalable du
-            Client.
-          </p>
-          <Placeholder />
         </section>
 
         <section className="space-y-3">
@@ -147,6 +141,12 @@ export default function CGVPage() {
             prix, la différence TTC est remboursée au Client sur le moyen de paiement
             utilisé, et un avoir est émis.
           </p>
+          {/* Texte décidé par le client (2026-12-02), repris mot pour mot */}
+          <p className="text-muted-foreground leading-relaxed">
+            Toute modification du prix après paiement fait l&apos;objet d&apos;une information
+            préalable du client par e-mail et d&apos;un échange téléphonique ; aucun complément
+            n&apos;est débité sans l&apos;accord du client.
+          </p>
         </section>
 
         <section className="space-y-3">
@@ -199,6 +199,13 @@ export default function CGVPage() {
               </span>
             </li>
           </ul>
+          {/* Texte décidé par le client (2026-12-02), repris mot pour mot */}
+          <p className="text-muted-foreground leading-relaxed">
+            Toute annulation demandée après la date et l&apos;heure prévues de la prestation,
+            ainsi que l&apos;absence du client au rendez-vous, n&apos;ouvre droit à aucun
+            remboursement : le créneau et le véhicule ont été réservés exclusivement pour le
+            client.
+          </p>
           <p className="text-muted-foreground leading-relaxed">
             En cas d&apos;annulation par Transport24h.fr, le Client sera
             intégralement remboursé et pourra prétendre, le cas échéant, à une
