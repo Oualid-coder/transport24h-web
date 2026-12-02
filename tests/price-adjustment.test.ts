@@ -90,8 +90,11 @@ test("buildAdjustmentBody : client_agreed true, motif nettoyé, request_id trans
   })
 })
 
-test("confirmationQuestion : montant et sens répétés", () => {
-  assert.equal(confirmationQuestion({ delta_cents: 1234 }), nb("Débiter 12,34 € sur la carte du client ?"))
+test("confirmationQuestion : montant et sens répétés (hausse : proposition, rien débité)", () => {
+  assert.equal(
+    confirmationQuestion({ delta_cents: 1234 }),
+    nb("Proposer au client une hausse de 12,34 € ? Un e-mail lui annonce le nouveau montant et le motif ; rien n'est débité avant que vous enregistriez son accord."),
+  )
   assert.equal(confirmationQuestion({ delta_cents: -1234 }), nb("Rembourser 12,34 € au client ?"))
   assert.equal(confirmationQuestion({ delta_cents: 0 }), null)
 })

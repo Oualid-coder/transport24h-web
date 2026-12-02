@@ -5,14 +5,20 @@ import { priceChanged } from "@/lib/price"
 import type {
   BookingWithClient,
   PriceAdjustment,
+  PriceAdjustmentAgreementBody,
+  PriceAdjustmentAgreementChannel,
   PriceAdjustmentBody,
   PriceAdjustmentCloseBody,
   PriceAdjustmentCloseOutcome,
   PriceAdjustmentPreview,
 } from "@/lib/types"
 
-// Ajustement du prix d'une course payée (admin) : hausse débitée sur la carte enregistrée du client,
-// baisse remboursée avec émission d'un avoir. Contrat : POST /admin/bookings/{id}/price-adjustments.
+// Ajustement du prix d'une course payée (admin). Hausse en deux temps (CGV : information préalable par e-mail,
+// échange téléphonique, aucun complément débité sans l'accord du client) : 1) proposition, un e-mail annonce au
+// client le nouveau montant et le motif, rien n'est débité ; 2) l'admin enregistre l'accord du client (date,
+// canal, commentaire), puis le complément est débité sur la carte enregistrée ; ou il abandonne la proposition.
+// Baisse : remboursée avec émission d'un avoir, sans accord à enregistrer.
+// Contrat : POST /admin/bookings/{id}/price-adjustments, …/{adjustment_id}/agreement, …/{adjustment_id}/withdraw.
 
 export const REASON_MAX_LENGTH = 500
 
@@ -48,6 +54,8 @@ export interface AdjustmentForm {
   reason: string
   clientAgreed: boolean
   currentPriceHT: number
+  // Hausse (aperçu) : proposée au client, sans case « accord » à ce stade. Inconnu (null) : case exigée.
+  increase?: boolean | null
 }
 
 // Premier problème de saisie à afficher, null si le formulaire peut passer à la confirmation.
@@ -58,24 +66,35 @@ export function adjustmentFormError(f: AdjustmentForm): string | null {
   if (reasonLength(f.reason) === 0) return "Le motif est requis."
   if (reasonLength(f.reason) > REASON_MAX_LENGTH)
     return `Le motif ne doit pas dépasser ${REASON_MAX_LENGTH} caractères.`
-  if (!f.clientAgreed) return "Cochez « Le client a donné son accord » pour continuer."
+  if (!f.increase && !f.clientAgreed) return "Cochez « Le client a donné son accord » pour continuer."
   return null
 }
 
-// Corps envoyé : client_agreed toujours true (le corps n'est construit qu'une fois la case cochée).
+// Corps envoyé. Hausse : proposition (propose_increase), jamais client_agreed (l'API refuserait une hausse
+// sans proposition). Baisse : client_agreed (le corps n'est construit qu'une fois la case cochée).
 export function buildAdjustmentBody(
   newPriceHT: number,
   reason: string,
   requestId: string,
+  increase = false,
 ): PriceAdjustmentBody {
-  return { new_price_ht: newPriceHT, reason: reason.trim(), client_agreed: true, request_id: requestId }
+  return increase
+    ? { new_price_ht: newPriceHT, reason: reason.trim(), propose_increase: true, request_id: requestId }
+    : { new_price_ht: newPriceHT, reason: reason.trim(), client_agreed: true, request_id: requestId }
 }
 
-// Montant et sens répétés à l'étape de confirmation ; null si le prix ne change pas.
+// Montant et sens répétés à l'étape de confirmation ; null si le prix ne change pas. Hausse : proposition.
 export function confirmationQuestion(p: Pick<PriceAdjustmentPreview, "delta_cents">): string | null {
-  if (p.delta_cents > 0) return `Débiter ${formatCents(p.delta_cents)} sur la carte du client ?`
+  if (p.delta_cents > 0)
+    return `Proposer au client une hausse de ${formatCents(p.delta_cents)} ? Un e-mail lui annonce le nouveau montant et le motif ; rien n'est débité avant que vous enregistriez son accord.`
   if (p.delta_cents < 0) return `Rembourser ${formatCents(-p.delta_cents)} au client ?`
   return null
+}
+
+// Reprise d'une ligne « pending » de l'historique : la question reste celle du débit (accord déjà enregistré).
+export function resumeQuestion(p: Pick<PriceAdjustmentPreview, "delta_cents">): string | null {
+  if (p.delta_cents > 0) return `Débiter ${formatCents(p.delta_cents)} sur la carte du client ?`
+  return confirmationQuestion(p)
 }
 
 export const UNCERTAIN_MESSAGE =
@@ -116,6 +135,9 @@ export function adjustmentFailure(
 ): { kind: AdjustmentFailureKind; message: string } {
   if (!(err instanceof ApiError)) return { kind: "uncertain", message: UNCERTAIN_MESSAGE }
   if (err.status === 402) return { kind: "definitive", message: apiMessage(err, DECLINED_MESSAGE) }
+  // Proposition de hausse dont l'e-mail n'a pu partir : annulée par l'API, rien débité (nouvel essai = nouvelle demande).
+  if (err.status === 503 && /proposition annul[ée]e/i.test(err.message))
+    return { kind: "definitive", message: apiMessage(err, FALLBACK) }
   if (err.status === 500) return { kind: "uncertain", message: apiMessage(err, UNCERTAIN_MESSAGE) }
   if (err.status === 409 && isFinalConflict(err)) return { kind: "stopped", message: apiMessage(err, STOPPED_MESSAGE) }
   if (err.status === 429) return { kind: "uncertain", message: transientErrorMessage(err) ?? UNCERTAIN_MESSAGE }
@@ -153,11 +175,13 @@ export function resumeBody(
   return { new_price_ht: a.new_price_ht, reason: a.reason, client_agreed: true, request_id: a.request_id }
 }
 
-export type AdjustmentOutcome = "succeeded" | "pending" | "failed"
+export type AdjustmentOutcome = "succeeded" | "pending" | "failed" | "awaiting"
 
-// Statut renvoyé par un POST en 200 : « failed » est possible quand un request_id terminé est rejoué.
+// Statut renvoyé par un POST en 200 : « failed » est possible quand un request_id terminé est rejoué ;
+// « awaiting_client » : hausse proposée, en attente de l'accord du client (rien débité).
 // Tout statut inconnu est traité comme « pending » (jamais présenté comme un succès).
 export function adjustmentOutcome(status: string): AdjustmentOutcome {
+  if (status === "awaiting_client") return "awaiting"
   return status === "succeeded" || status === "failed" ? status : "pending"
 }
 
@@ -165,6 +189,143 @@ export const STATUS_LABEL: Record<string, string> = {
   pending: "En cours",
   succeeded: "Effectué",
   failed: "Échoué",
+  awaiting_client: "En attente de l'accord du client",
+}
+
+// ── Hausse : accord du client, abandon de la proposition ─────────────────────────────────────
+
+export const AGREEMENT_CHANNEL_LABEL: Record<PriceAdjustmentAgreementChannel, string> = {
+  phone: "Téléphone",
+  email: "E-mail",
+}
+
+// Boutons « Enregistrer l'accord » et « Abandonner » : hausse proposée en attente d'accord.
+export function isAwaitingAgreement(a: Pick<PriceAdjustment, "status">): boolean {
+  return a.status === "awaiting_client"
+}
+
+const dateTime = (iso: string) =>
+  new Date(iso).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" })
+
+// Valeur d'un <input type="datetime-local"> (heure locale du navigateur, à la minute).
+export function toDateTimeLocal(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+export interface AgreementForm {
+  agreedAt: string // valeur du champ datetime-local
+  channel: PriceAdjustmentAgreementChannel | null
+  comment: string
+}
+
+// Premier problème de saisie de l'accord, null si la confirmation peut s'afficher. Commentaire obligatoire :
+// en cas de contestation, c'est lui qui décrit l'accord (montant accepté, échange).
+export function agreementFormError(
+  a: Pick<PriceAdjustment, "created_at" | "proposal_mail_sent_at">,
+  f: AgreementForm,
+  now: Date = new Date(),
+): string | null {
+  const at = new Date(f.agreedAt)
+  if (!f.agreedAt || Number.isNaN(at.getTime())) return "Indiquez la date et l'heure de l'accord du client."
+  if (at.getTime() > now.getTime()) return "La date de l'accord ne peut pas être dans le futur."
+  const proposed = new Date(a.created_at)
+  proposed.setSeconds(0, 0)
+  if (at.getTime() < proposed.getTime()) return "La date de l'accord ne peut pas précéder la proposition de hausse."
+  // Le client doit avoir été informé par écrit avant d'accepter (même règle que l'API, à la minute).
+  if (a.proposal_mail_sent_at) {
+    const sent = new Date(a.proposal_mail_sent_at)
+    sent.setSeconds(0, 0)
+    if (at.getTime() < sent.getTime())
+      return "La date de l'accord ne peut pas précéder l'envoi de l'e-mail de proposition au client."
+  }
+  if (!f.channel) return "Indiquez comment le client a donné son accord (téléphone ou e-mail)."
+  if (reasonLength(f.comment) === 0) return "Le commentaire est requis (ex. : appel du client, montant accepté)."
+  if (reasonLength(f.comment) > REASON_MAX_LENGTH)
+    return `Le commentaire ne doit pas dépasser ${REASON_MAX_LENGTH} caractères.`
+  return null
+}
+
+export function buildAgreementBody(f: AgreementForm & { channel: PriceAdjustmentAgreementChannel }): PriceAdjustmentAgreementBody {
+  return { agreed_at: new Date(f.agreedAt).toISOString(), channel: f.channel, comment: f.comment.trim() }
+}
+
+export const UNCERTAIN_AGREEMENT_MESSAGE =
+  "Résultat incertain : le débit a peut-être été effectué. Cliquez sur « Réessayer » : le même accord est " +
+  "renvoyé, aucun double débit n'est possible."
+
+// Erreur de l'enregistrement de l'accord. uncertain : le débit a pu avoir lieu (5xx, réseau) → seul « Réessayer »
+// avec le même accord (l'API le reconnaît, aucun double débit) ; sinon message de l'API, saisie modifiable.
+export function agreementFailure(err: unknown): { kind: "uncertain" | "definitive"; message: string } {
+  if (!(err instanceof ApiError) || err.status === 401 || err.status === 500 || err.status >= 502)
+    return {
+      kind: "uncertain",
+      message:
+        err instanceof ApiError && err.status === 500
+          ? apiMessage(err, UNCERTAIN_AGREEMENT_MESSAGE)
+          : UNCERTAIN_AGREEMENT_MESSAGE,
+    }
+  if (err.status === 402) return { kind: "definitive", message: apiMessage(err, DECLINED_MESSAGE) }
+  if (err.status === 429) return { kind: "uncertain", message: transientErrorMessage(err) ?? UNCERTAIN_AGREEMENT_MESSAGE }
+  return { kind: "definitive", message: errorMessage(err, "L'accord n'a pas pu être enregistré.") }
+}
+
+export function withdrawFormError(reason: string): string | null {
+  if (reasonLength(reason) === 0) return "Le motif de l'abandon est requis (ex. : refus du client)."
+  if (reasonLength(reason) > REASON_MAX_LENGTH) return `Le motif ne doit pas dépasser ${REASON_MAX_LENGTH} caractères.`
+  return null
+}
+
+export function withdrawErrorMessage(err: unknown): string {
+  return errorMessage(err, "L'abandon n'a pas pu être enregistré : rechargez l'historique avant de réessayer.")
+}
+
+// État de l'e-mail de proposition (historique).
+function mailLine(a: Pick<PriceAdjustment, "proposal_mail_state" | "proposal_mail_sent_at" | "client_notified_at">): string {
+  if (a.proposal_mail_sent_at) return `e-mail envoyé au client le ${dateTime(a.proposal_mail_sent_at)}`
+  if (a.proposal_mail_state === "pending") return "e-mail au client en file d'envoi (pas encore parti)"
+  if (a.proposal_mail_state === "failed" || (a.proposal_mail_state === undefined && !a.client_notified_at))
+    return "e-mail au client NON envoyé"
+  if (a.client_notified_at) return `e-mail au client parti (mis en file le ${dateTime(a.client_notified_at)})`
+  return "e-mail au client NON envoyé"
+}
+
+// Trace d'une hausse proposée (historique) : complément, e-mail.
+export function proposalSummary(
+  a: Pick<
+    PriceAdjustment,
+    "delta_cents" | "status" | "proposal_mail_state" | "proposal_mail_sent_at" | "client_notified_at" | "client_agreed_at"
+  >,
+): string | null {
+  if (a.delta_cents <= 0 || (a.status !== "awaiting_client" && !a.client_notified_at)) return null
+  return `Proposé au client : complément de ${formatCents(a.delta_cents)} · ${mailLine(a)}`
+}
+
+// Trace de l'accord enregistré (historique).
+export function agreementSummary(
+  a: Pick<
+    PriceAdjustment,
+    | "client_agreed_at"
+    | "client_agreement_channel"
+    | "client_agreement_comment"
+    | "client_agreement_recorded_at"
+    | "client_agreement_recorded_by_name"
+  >,
+): string | null {
+  if (!a.client_agreed_at) return null
+  const channel = a.client_agreement_channel ? AGREEMENT_CHANNEL_LABEL[a.client_agreement_channel] ?? a.client_agreement_channel : ""
+  const by = a.client_agreement_recorded_by_name ? ` par ${a.client_agreement_recorded_by_name}` : ""
+  const when = a.client_agreement_recorded_at ? ` le ${dateTime(a.client_agreement_recorded_at)}` : ""
+  return (
+    `Accord du client le ${dateTime(a.client_agreed_at)}${channel ? ` (${channel.toLowerCase()})` : ""}` +
+    ` · enregistré${by}${when}${a.client_agreement_comment ? ` · Commentaire : ${a.client_agreement_comment}` : ""}`
+  )
+}
+
+// Trace d'un abandon (historique).
+export function withdrawnSummary(a: Pick<PriceAdjustment, "withdrawn_at" | "withdrawn_by_name">): string | null {
+  if (!a.withdrawn_at) return null
+  return `Proposition abandonnée le ${dateTime(a.withdrawn_at)}${a.withdrawn_by_name ? ` par ${a.withdrawn_by_name}` : ""} : rien n'a été débité.`
 }
 
 // Baisse supérieure au remboursable (encaissé − déjà remboursé) : l'API la refuse (409), on le dit avant.
