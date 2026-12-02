@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import Link from "next/link"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query"
 import {
   Calendar,
   CheckCircle2,
@@ -17,6 +17,14 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { getDriverMyBookings } from "@/lib/api"
+import {
+  DRIVER_CONTACT_HIDDEN_LABEL,
+  DRIVER_MISSION_CONTACT_HIDDEN_LABEL,
+  driverContactHidden,
+  mergeDriverBookingPages,
+  nextDriverBookingsCursor,
+  type DriverBookingsCursor,
+} from "@/lib/driver-bookings"
 import { DRIVER_WITHDRAWAL_MESSAGE } from "@/lib/driver-assignment"
 import type { Booking, BookingStatus } from "@/lib/types"
 import { BackButton } from "@/components/BackButton"
@@ -95,20 +103,26 @@ function MyMissionCard({ booking }: { booking: Booking }) {
           </div>
         </CardHeader>
         <CardContent className="space-y-3">
-          <div className="space-y-1.5 text-sm">
-            <div className="flex gap-2">
-              <MapPin className="mt-0.5 size-4 shrink-0 text-primary" />
-              <span className="line-clamp-1 text-muted-foreground">
-                {booking.pickup_address}
-              </span>
+          {/* Course assignée dont l'heure prévue est dépassée depuis 8 jours : l'API masque les
+              coordonnées ; libellé entier à la place des lignes d'adresse vides. */}
+          {driverContactHidden(booking) ? (
+            <p className="text-sm text-muted-foreground">{DRIVER_MISSION_CONTACT_HIDDEN_LABEL}</p>
+          ) : (
+            <div className="space-y-1.5 text-sm">
+              <div className="flex gap-2">
+                <MapPin className="mt-0.5 size-4 shrink-0 text-primary" />
+                <span className="line-clamp-1 text-muted-foreground">
+                  {booking.pickup_address}
+                </span>
+              </div>
+              <div className="flex gap-2">
+                <MapPin className="mt-0.5 size-4 shrink-0 text-muted-foreground/50" />
+                <span className="line-clamp-1 text-muted-foreground">
+                  {booking.delivery_address}
+                </span>
+              </div>
             </div>
-            <div className="flex gap-2">
-              <MapPin className="mt-0.5 size-4 shrink-0 text-muted-foreground/50" />
-              <span className="line-clamp-1 text-muted-foreground">
-                {booking.delivery_address}
-              </span>
-            </div>
-          </div>
+          )}
           {booking.client_phone && (
             <a
               href={`tel:${booking.client_phone}`}
@@ -184,17 +198,25 @@ function MyMissionCard({ booking }: { booking: Booking }) {
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function DriverDashboardPage() {
+  // Liste paginée par l'API (50 courses par page, les plus récentes d'abord) ; les pages
+  // chargées sont mises bout à bout, chaque course une seule fois.
   const {
-    data: myBookings = [],
+    data,
     isLoading: loadingMine,
     error: mineError,
     refetch: refetchMine,
     isFetching: fetchingMine,
-  } = useQuery({
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useInfiniteQuery({
     queryKey: MY_KEY,
-    queryFn: getDriverMyBookings,
+    queryFn: ({ pageParam }) => getDriverMyBookings(pageParam),
+    initialPageParam: null as DriverBookingsCursor | null,
+    getNextPageParam: (lastPage, allPages) => nextDriverBookingsCursor(lastPage, allPages),
     refetchInterval: 60_000,
   })
+  const myBookings = mergeDriverBookingPages(data?.pages)
 
   const upcoming = myBookings
     .filter((b) => b.status === "assigned")
@@ -265,13 +287,13 @@ export default function DriverDashboardPage() {
       </section>
 
       {/* ── Historique ──────────────────────────────────────────────────── */}
-      {past.length > 0 && (
+      {(past.length > 0 || hasNextPage) && (
         <section>
           <h2 className="mb-4 text-sm font-semibold uppercase tracking-widest text-muted-foreground">
             Historique
           </h2>
           <div className="space-y-2">
-            {past.slice(0, 10).map((b) => {
+            {past.map((b) => {
               const date = new Date(b.scheduled_at)
               return (
                 <div
@@ -283,12 +305,32 @@ export default function DriverDashboardPage() {
                       {date.toLocaleDateString("fr-FR", {
                         day: "numeric",
                         month: "short",
-                      })}{" "}
-                      —{" "}
-                      {b.pickup_address.split(",")[0]}
-                      {" → "}
-                      {b.delivery_address.split(",")[0]}
+                      })}
+                      {!driverContactHidden(b) && (
+                        <>
+                          {" "}—{" "}
+                          {b.pickup_address.split(",")[0]}
+                          {" → "}
+                          {b.delivery_address.split(",")[0]}
+                        </>
+                      )}
                     </p>
+                    {/* Libellé entier, sur sa propre ligne (pas de troncature sur mobile) */}
+                    {driverContactHidden(b) && (
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        {DRIVER_CONTACT_HIDDEN_LABEL}
+                      </p>
+                    )}
+                    {/* Téléphone renvoyé par l'API pendant 7 jours après la fin (objet oublié…) */}
+                    {!driverContactHidden(b) && b.client_phone && (
+                      <a
+                        href={`tel:${b.client_phone}`}
+                        className="mt-0.5 inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline max-lg:min-h-11"
+                      >
+                        <Phone className="size-3 shrink-0" />
+                        {b.client_phone}
+                      </a>
+                    )}
                   </div>
                   <Badge variant={STATUS_VARIANT[b.status]}>
                     {STATUS_LABEL[b.status]}
@@ -297,6 +339,18 @@ export default function DriverDashboardPage() {
               )
             })}
           </div>
+          {hasNextPage && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-4 w-full"
+              disabled={isFetchingNextPage}
+              onClick={() => void fetchNextPage()}
+            >
+              {isFetchingNextPage && <Loader2 className="mr-2 size-3.5 animate-spin" />}
+              Afficher les courses plus anciennes
+            </Button>
+          )}
         </section>
       )}
     </div>

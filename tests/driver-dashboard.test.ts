@@ -34,6 +34,6 @@ test("getDriverMyBookings : GET /driver/bookings/mine via le proxy", async () =>
     globalThis.fetch = original
   }
   assert.equal(calls.length, 1)
-  assert.equal(calls[0].url, "/api/proxy/driver/bookings/mine")
+  assert.equal(calls[0].url, "/api/proxy/driver/bookings/mine?limit=50")
   assert.equal(calls[0].init?.method ?? "GET", "GET")
 })
