@@ -172,8 +172,8 @@ Lire le guide pertinent dans `node_modules/next/dist/docs/` — les APIs, conven
 ## Textes légaux, consentement, tests
 
 - `lib/legal.ts` : `TERMS_VERSION` (format API `^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$`) est la source unique :
-  envoyée à l'inscription (`terms_version`) et affichée comme « dernière mise à jour » des CGV et de la
-  politique de confidentialité. La changer à chaque modification de l'un de ces textes (même jour qu'une
+  envoyée à l'inscription (`terms_version`) et affichée comme « dernière mise à jour » des CGV ; la
+  politique affiche `PRIVACY_POLICY_VERSION` (lot 17). Changer `TERMS_VERSION` à chaque modification de l'un de ces textes (même jour qu'une
   version déjà déployée : suffixe `.2`, `.3`… ; `formatTermsDate` n'affiche que les 10 premiers caractères).
 - Inscription : corps construit par `buildRegisterBody` (`lib/register.ts`) — `terms_accepted` + `terms_version`
   seulement si la case est cochée, jamais de date (posée par le serveur), téléphone nettoyé (espaces, points,
@@ -266,6 +266,12 @@ Lire le guide pertinent dans `node_modules/next/dist/docs/` — les APIs, conven
 - **Recherche d'adresse par l'API (Base Adresse Nationale)** : `AddressInput` → `searchAddresses` (`lib/api.ts`) → `POST {NEXT_PUBLIC_API_URL}/geocode/completion` ; logique pure `lib/address-search.ts` (validation zod, `isQuotablePoint`, `selectionAfterEdit`, `isUnconfirmedAddress`), tests `tests/address-search.test.ts`. **Jamais de choix automatique** : un champ quitté sans choix n'a pas d'adresse (« Choisissez votre adresse dans la liste. ») ; le point est effacé dès que le texte change ; devis seulement avec deux points choisis. Indisponibilité : `role="alert"` + « Réessayer ». Le navigateur ne contacte plus aucun géocodeur tiers (CSP sans Nominatim ni geopf). Mention « Adresses : Base Adresse Nationale (IGN) ».
 - Politique : IGN destinataire du texte de l'adresse (via nos serveurs, pas l'IP), cache 24 h / 3 jours / 1 h ; `TERMS_VERSION = "2026-11-26"`. La branche non mergée `docs/politique-journaux` devra prendre une nouvelle version à son merge (conflit trivial sur `lib/legal.ts` et `tests/register.test.ts`).
 - Dans un conteneur sans TTY, `npm test` affiche `# pass N` (TAP) et non `ℹ pass N`.
+
+## Lot 17 (2026-12-02, en prod)
+- **CGV 2026-12-02** (sujet 92) : textes décidés par le client recopiés mot pour mot (art. 3 TTC particuliers / HT professionnels ; art. 5 hausse de prix après e-mail et échange téléphonique, aucun complément sans accord ; art. 6 aucun remboursement après l'heure prévue ni en cas d'absence). Médiateur et art. 8 toujours « à compléter », bandeau maintenu. `TERMS_VERSION` (version acceptée par la case unique CGV + politique, date des CGV) et `PRIVACY_POLICY_VERSION` (date de la politique, 2026-12-01) : modifier la politique change les deux, modifier les CGV seulement `TERMS_VERSION`. Fenêtre d'annulation : `lib/cancel-tier.ts` (mêmes bornes que `computeRefund` de l'API), message « heure prévue passée ».
+- **Ajustement de prix** (sujet 93) : une hausse se propose (`propose_increase`, mail au client), puis l'admin enregistre l'accord (date jamais avant l'envoi du mail, canal, commentaire) qui déclenche le débit, ou abandonne. Historique avec la trace dans `PriceAdjustmentModal`. Baisses inchangées.
+- **Relevé entreprises** (sujet 94) : plus de filtre de statut ; totaux par catégorie (réalisées, annulées, non réalisées), HT/TVA/TTC en vue admin seulement ; message « indisponibles » face à une API antérieure.
+- **Admin** (sujet 96) : adresse de facturation sur `BookingCard` et `BillingAddressModal` (documents déjà émis jamais modifiés ; un avoir émis ensuite porte la nouvelle adresse). Remboursement : `request_id` par intention, demande figée et relancée sous la même clé après une réponse incertaine, demande « arrêtée » rouverte en lecture seule, abandon seulement après vérification dans Stripe ; 409 reconnus au texte dans `lib/refund.ts` (`CONFLICTS`) : à mettre à jour si l'API change ces messages.
 
 ## Lot 16 (2026-12-01, en prod)
 - **Politique de confidentialité, journaux techniques** : branche `docs/politique-journaux` fusionnée le jour de l'installation de l'observabilité (après Loki, avant Alloy) : « Conservés 30 jours dans un outil de journalisation hébergé sur le même serveur (Hetzner), puis supprimés automatiquement » ; `TERMS_VERSION = "2026-12-01"` (CGV et politique affichent « 1 décembre 2026 »). Si l'observabilité est désinstallée durablement, revenir à un texte exact avec une nouvelle version.
