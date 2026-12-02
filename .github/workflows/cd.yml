@@ -6,6 +6,9 @@
 #
 # Déclenchements :
 # - poussée sur main : ci → build-push → deploy, sur le commit poussé (github.sha) ;
+#   sauf si la poussée ne change que des fichiers .md (paths-ignore, racine comprise) :
+#   aucun run, rien n'est reconstruit ni redéployé, la prod garde l'image (étiquetée par
+#   SHA) du dernier commit de code. Une poussée qui touche aussi un autre fichier lance tout ;
 # - manuel (Actions → CD → « Run workflow », branche main, champ vide) : même chaîne
 #   sur la tête de main, pour redéployer sans nouveau commit ;
 # - URGENCE, CI cassée pour une raison étrangère au commit : même bouton, champ
@@ -23,7 +26,8 @@
 #
 # Relance (« Re-run ») : GitHub rejoue le commit d'origine. Les jobs build-push et deploy
 # refusent une relance si ce commit n'est plus la tête de main (un vieux run remettrait
-# d'anciennes images sur un schéma plus récent). Pour redéployer : déclenchement manuel.
+# d'anciennes images sur un schéma plus récent), sauf si la tête n'en diffère que par des
+# fichiers .md (même code). Pour redéployer : déclenchement manuel.
 #
 # Retour arrière : jamais automatique. Si le rollout échoue, Kubernetes garde les anciens
 # pods en service. Ensuite, au choix :
@@ -46,6 +50,8 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - "**/*.md"
   workflow_dispatch:
     inputs:
       urgence:
@@ -93,8 +99,17 @@ jobs:
         run: |
           tete="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
           if [ "$tete" != "$GITHUB_SHA" ]; then
-            echo "::error::relance refusée : ${GITHUB_SHA} n'est plus la tête de main (${tete}). Pour redéployer : Actions → CD → Run workflow."
-            exit 1
+            # Seule exception : une tête qui descend de ce commit et n'en diffère que par des
+            # fichiers .md (rien d'autre, renommages compris). Elle n'a lancé aucune CD
+            # (paths-ignore) : la relance redéploie le même code. L'API de comparaison liste
+            # 300 fichiers au plus : à partir de 300, refus. Échec de l'appel : refus (bash -e).
+            ecart="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${GITHUB_SHA}...${tete}" \
+              --jq 'if .status == "ahead" and (.files | length) < 300 and all(.files[]; (.filename | endswith(".md")) and ((.previous_filename // ".md") | endswith(".md"))) then "docs" else "code" end')"
+            if [ "$ecart" != "docs" ]; then
+              echo "::error::relance refusée : ${GITHUB_SHA} n'est plus la tête de main (${tete}). Pour redéployer : Actions → CD → Run workflow."
+              exit 1
+            fi
+            echo "::notice::relance acceptée : la tête de main (${tete}) ne diffère de ${GITHUB_SHA} que par des fichiers .md"
           fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -151,8 +166,17 @@ jobs:
         run: |
           tete="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
           if [ "$tete" != "$GITHUB_SHA" ]; then
-            echo "::error::relance refusée : ${GITHUB_SHA} n'est plus la tête de main (${tete}). Pour redéployer : Actions → CD → Run workflow."
-            exit 1
+            # Seule exception : une tête qui descend de ce commit et n'en diffère que par des
+            # fichiers .md (rien d'autre, renommages compris). Elle n'a lancé aucune CD
+            # (paths-ignore) : la relance redéploie le même code. L'API de comparaison liste
+            # 300 fichiers au plus : à partir de 300, refus. Échec de l'appel : refus (bash -e).
+            ecart="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${GITHUB_SHA}...${tete}" \
+              --jq 'if .status == "ahead" and (.files | length) < 300 and all(.files[]; (.filename | endswith(".md")) and ((.previous_filename // ".md") | endswith(".md"))) then "docs" else "code" end')"
+            if [ "$ecart" != "docs" ]; then
+              echo "::error::relance refusée : ${GITHUB_SHA} n'est plus la tête de main (${tete}). Pour redéployer : Actions → CD → Run workflow."
+              exit 1
+            fi
+            echo "::notice::relance acceptée : la tête de main (${tete}) ne diffère de ${GITHUB_SHA} que par des fichiers .md"
           fi
 
       - name: Lowercase owner
