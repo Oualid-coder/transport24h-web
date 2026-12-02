@@ -57,8 +57,8 @@ export default function CGVPage() {
         <section className="space-y-3">
           <h2 className="text-lg font-semibold">2. Services proposés</h2>
           <p className="text-muted-foreground leading-relaxed">
-            TRANSPORT24H.FR propose des services de transport de marchandises et de
-            déménagement, incluant la mise à disposition de véhicules utilitaires
+            TRANSPORT24H.FR propose le service «&nbsp;Transport et livraison express de marchandises – camion avec chauffeur&nbsp;»,
+            incluant la mise à disposition de véhicules utilitaires
             (6 m³, 12 m³ ou 20 m³) avec chauffeur professionnel, et en option
             des manutentionnaires.
           </p>
