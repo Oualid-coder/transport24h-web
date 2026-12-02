@@ -7,15 +7,34 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog"
-import { closePriceAdjustment, createPriceAdjustment, getPriceAdjustments, previewPriceAdjustment } from "@/lib/api"
+import {
+  closePriceAdjustment,
+  createPriceAdjustment,
+  getPriceAdjustments,
+  previewPriceAdjustment,
+  recordPriceIncreaseAgreement,
+  withdrawPriceIncrease,
+} from "@/lib/api"
 import { priceChanged } from "@/lib/price"
 import { canRetryLoad, loadErrorMessage } from "@/lib/list-load"
 import { LoadError } from "@/components/LoadError"
 import {
+  AGREEMENT_CHANNEL_LABEL,
   CLOSE_OUTCOME_LABEL,
   REASON_MAX_LENGTH,
   STATUS_LABEL,
   adjustmentFailure,
+  agreementFailure,
+  agreementFormError,
+  agreementSummary,
+  buildAgreementBody,
+  isAwaitingAgreement,
+  proposalSummary,
+  resumeQuestion,
+  toDateTimeLocal,
+  withdrawErrorMessage,
+  withdrawFormError,
+  withdrawnSummary,
   adjustmentFormError,
   adjustmentOutcome,
   attemptAfterFailure,
@@ -39,6 +58,8 @@ import {
 } from "@/lib/price-adjustment"
 import type {
   PriceAdjustment,
+  PriceAdjustmentAgreementBody,
+  PriceAdjustmentAgreementChannel,
   PriceAdjustmentBody,
   PriceAdjustmentCloseBody,
   PriceAdjustmentCloseOutcome,
@@ -83,7 +104,9 @@ export function PriceAdjustmentModal({
   const [priceInput, setPriceInput] = useState("")
   const [reason, setReason] = useState("")
   const [clientAgreed, setClientAgreed] = useState(false)
-  const [step, setStep] = useState<"form" | "confirm" | "done" | "stopped" | "close" | "closeConfirm">("form")
+  const [step, setStep] = useState<
+    "form" | "confirm" | "done" | "stopped" | "close" | "closeConfirm" | "agree" | "agreeConfirm" | "withdraw"
+  >("form")
   const [confirmed, setConfirmed] = useState<Confirmed | null>(null)
   const [result, setResult] = useState<PriceAdjustment | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -94,6 +117,14 @@ export function PriceAdjustmentModal({
   const [closeReason, setCloseReason] = useState("")
   const [closeIds, setCloseIds] = useState("")
   const [closeParts, setCloseParts] = useState<string[]>([])
+  // Hausse proposée : accord du client (saisie puis confirmation du débit) ou abandon de la proposition.
+  const [agreeing, setAgreeing] = useState<PriceAdjustment | null>(null)
+  const [agreedAt, setAgreedAt] = useState("")
+  const [agreeChannel, setAgreeChannel] = useState<PriceAdjustmentAgreementChannel | null>(null)
+  const [agreeComment, setAgreeComment] = useState("")
+  // Résultat incertain du débit : seul « Réessayer » avec le même accord (l'API le reconnaît).
+  const [agreeLocked, setAgreeLocked] = useState(false)
+  const [withdrawReason, setWithdrawReason] = useState("")
 
   // Ouverture : nouvelle opération (champs vides, nouvel request_id) sauf reprise d'un résultat incertain.
   if (open !== prevOpen) {
@@ -110,6 +141,8 @@ export function PriceAdjustmentModal({
         setResult(null)
         setError(null)
         setClosing(null)
+        setAgreeing(null)
+        setAgreeLocked(false)
       }
     }
   }
@@ -139,6 +172,8 @@ export function PriceAdjustmentModal({
     !preview.isFetching &&
     previewPrice !== null &&
     previewPrice === parsedPrice
+  // Hausse : proposée au client (pas de case « accord » à ce stade) ; null tant que l'aperçu n'est pas prêt.
+  const previewIncrease = previewReady && preview.data ? preview.data.delta_cents > 0 : null
 
   const history = useQuery({
     queryKey: ["admin-price-adjustments", bookingId],
@@ -190,7 +225,111 @@ export function PriceAdjustmentModal({
       queryClient.invalidateQueries({ queryKey: ["admin-price-adjustments", bookingId] })
     },
   })
-  const busy = mutation.isPending || closeMutation.isPending
+  const agreeMutation = useMutation({
+    mutationFn: ({ adjustmentId, body }: { adjustmentId: string; body: PriceAdjustmentAgreementBody }) =>
+      recordPriceIncreaseAgreement(bookingId, adjustmentId, body),
+    onSuccess: ({ adjustment }) => {
+      setResult(adjustment)
+      setAgreeing(null)
+      setAgreeLocked(false)
+      setError(null)
+      setStep("done")
+    },
+    onError: (err) => {
+      const failure = agreementFailure(err)
+      setError(failure.message)
+      setAgreeLocked(failure.kind === "uncertain")
+      setStep(failure.kind === "uncertain" ? "agreeConfirm" : "agree")
+    },
+    onSettled: () => {
+      sending.current = false
+      queryClient.invalidateQueries({ queryKey })
+      queryClient.invalidateQueries({ queryKey: ["admin-price-adjustments", bookingId] })
+    },
+  })
+
+  const withdrawMutation = useMutation({
+    mutationFn: ({ adjustmentId, reason }: { adjustmentId: string; reason: string }) =>
+      withdrawPriceIncrease(bookingId, adjustmentId, { reason }),
+    onSuccess: ({ adjustment }) => {
+      setResult(adjustment)
+      setAgreeing(null)
+      setError(null)
+      setStep("done")
+    },
+    onError: (err) => {
+      setError(withdrawErrorMessage(err))
+      setStep("withdraw")
+    },
+    onSettled: () => {
+      sending.current = false
+      queryClient.invalidateQueries({ queryKey })
+      queryClient.invalidateQueries({ queryKey: ["admin-price-adjustments", bookingId] })
+    },
+  })
+  const busy = mutation.isPending || closeMutation.isPending || agreeMutation.isPending || withdrawMutation.isPending
+
+  // Accord du client sur une hausse proposée : saisie (date, canal, commentaire), puis confirmation du débit.
+  const startAgree = (a: PriceAdjustment) => {
+    if (busy) return
+    setAgreeing(a)
+    setAgreedAt(toDateTimeLocal(new Date()))
+    setAgreeChannel(null)
+    setAgreeComment("")
+    setAgreeLocked(false)
+    setError(null)
+    setStep("agree")
+  }
+
+  const goToAgreeConfirm = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!agreeing) return
+    const formError = agreementFormError(agreeing, { agreedAt, channel: agreeChannel, comment: agreeComment })
+    if (formError) {
+      setError(formError)
+      return
+    }
+    setError(null)
+    setStep("agreeConfirm")
+  }
+
+  const sendAgreement = () => {
+    if (!agreeing || !agreeChannel || sending.current || busy) return
+    sending.current = true
+    setError(null)
+    agreeMutation.mutate({
+      adjustmentId: agreeing.id,
+      body: buildAgreementBody({ agreedAt, channel: agreeChannel, comment: agreeComment }),
+    })
+  }
+
+  const startWithdraw = (a: PriceAdjustment) => {
+    if (busy) return
+    setAgreeing(a)
+    setWithdrawReason("")
+    setError(null)
+    setStep("withdraw")
+  }
+
+  const sendWithdraw = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!agreeing || sending.current || busy) return
+    const formError = withdrawFormError(withdrawReason)
+    if (formError) {
+      setError(formError)
+      return
+    }
+    sending.current = true
+    setError(null)
+    withdrawMutation.mutate({ adjustmentId: agreeing.id, reason: withdrawReason.trim() })
+  }
+
+  const backToForm = () => {
+    setAgreeing(null)
+    setAgreeLocked(false)
+    setError(null)
+    setStep("form")
+  }
 
   // Étape 1 de la clôture : saisie de l'issue constatée dans Stripe.
   const startClose = (a: PriceAdjustment) => {
@@ -237,7 +376,7 @@ export function PriceAdjustmentModal({
   const goToConfirm = (e: React.FormEvent) => {
     e.preventDefault()
     if (!attempt || locked) return
-    const formError = adjustmentFormError({ priceInput, reason, clientAgreed, currentPriceHT })
+    const formError = adjustmentFormError({ priceInput, reason, clientAgreed, currentPriceHT, increase: previewIncrease })
     if (formError) {
       setError(formError)
       return
@@ -258,7 +397,7 @@ export function PriceAdjustmentModal({
     }
     setError(null)
     setConfirmed({
-      body: buildAdjustmentBody(parsedPrice, reason, attempt.requestId),
+      body: buildAdjustmentBody(parsedPrice, reason, attempt.requestId, preview.data.delta_cents > 0),
       question,
       deltaCents: preview.data.delta_cents,
       oldPriceHT: preview.data.old_price_ht,
@@ -271,7 +410,7 @@ export function PriceAdjustmentModal({
   // Reprise d'une opération interrompue (ligne « pending ») : même request_id et mêmes paramètres,
   // après la même confirmation explicite. Verrouillée comme un nouvel essai.
   const resume = (a: PriceAdjustment) => {
-    const question = confirmationQuestion(a)
+    const question = resumeQuestion(a)
     if (!question || mutation.isPending) return
     setAttempt({ requestId: a.request_id, locked: true })
     setConfirmed({
@@ -298,6 +437,9 @@ export function PriceAdjustmentModal({
     if (!busy) onClose()
   }
 
+  // Historique masqué pendant une saisie ou une confirmation.
+  const historyHidden = ["confirm", "close", "closeConfirm", "agree", "agreeConfirm", "withdraw"].includes(step)
+
   return (
     <Dialog
       open={open}
@@ -312,14 +454,21 @@ export function PriceAdjustmentModal({
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
           <DialogTitle className="font-semibold">
             {step === "done" && result
-              ? { succeeded: "Prix ajusté", pending: "Ajustement en cours", failed: "Ajustement échoué" }[
-                  adjustmentOutcome(result.status)
-                ]
+              ? {
+                  succeeded: "Prix ajusté",
+                  pending: "Ajustement en cours",
+                  failed: result.withdrawn_at ? "Proposition abandonnée" : "Ajustement échoué",
+                  awaiting: "Hausse proposée au client",
+                }[adjustmentOutcome(result.status)]
               : step === "stopped"
                 ? "Ajustement interrompu"
                 : step === "close" || step === "closeConfirm"
                   ? "Clore l'ajustement bloqué"
-                  : "Ajuster le prix"}
+                  : step === "agree" || step === "agreeConfirm"
+                    ? "Accord du client"
+                    : step === "withdraw"
+                      ? "Abandonner la proposition"
+                      : "Ajuster le prix"}
           </DialogTitle>
           <DialogClose
             render={
@@ -339,9 +488,9 @@ export function PriceAdjustmentModal({
             <div className="flex items-start gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-500">
               <AlertTriangle className="mt-0.5 size-4 shrink-0" />
               <p>
-                Course payée : une hausse est <strong>débitée sur la carte du client</strong>, une
-                baisse lui est <strong>remboursée</strong> (avec un avoir). Uniquement à la demande
-                du client et avec son accord.
+                Course payée : une hausse est d&apos;abord <strong>proposée au client par e-mail</strong>{" "}
+                (rien n&apos;est débité) ; vous enregistrez ensuite son accord, puis le complément est
+                débité sur sa carte. Une baisse lui est <strong>remboursée</strong> (avec un avoir).
               </p>
             </div>
 
@@ -379,7 +528,7 @@ export function PriceAdjustmentModal({
 
             <div className="space-y-1.5">
               <label htmlFor="adjust-reason" className="text-sm font-medium">
-                Motif
+                Motif{previewIncrease ? " (envoyé au client)" : ""}
               </label>
               <Textarea
                 id="adjust-reason"
@@ -394,19 +543,26 @@ export function PriceAdjustmentModal({
               </p>
             </div>
 
-            <div className="flex items-start gap-2.5">
-              <input
-                id="adjust-agreed"
-                type="checkbox"
-                className="mt-0.5 size-4 shrink-0 accent-primary"
-                checked={clientAgreed}
-                onChange={(e) => setClientAgreed(e.target.checked)}
-                aria-required="true"
-              />
-              <label htmlFor="adjust-agreed" className="text-sm leading-relaxed max-lg:min-h-11">
-                Le client a donné son accord
-              </label>
-            </div>
+            {previewIncrease ? (
+              <p className="text-xs text-muted-foreground">
+                Un e-mail annoncera au client le nouveau montant et le motif. Rien n&apos;est débité tant que
+                vous n&apos;avez pas enregistré son accord (téléphone ou e-mail).
+              </p>
+            ) : (
+              <div className="flex items-start gap-2.5">
+                <input
+                  id="adjust-agreed"
+                  type="checkbox"
+                  className="mt-0.5 size-4 shrink-0 accent-primary"
+                  checked={clientAgreed}
+                  onChange={(e) => setClientAgreed(e.target.checked)}
+                  aria-required="true"
+                />
+                <label htmlFor="adjust-agreed" className="text-sm leading-relaxed max-lg:min-h-11">
+                  Le client a donné son accord
+                </label>
+              </div>
+            )}
 
             {error && (
               <p role="alert" className="text-xs text-destructive">
@@ -480,7 +636,9 @@ export function PriceAdjustmentModal({
                     ? "Réessayer"
                     : confirmed.deltaCents < 0
                       ? "Rembourser"
-                      : "Débiter"}
+                      : confirmed.resume
+                        ? "Débiter"
+                        : "Proposer au client"}
               </Button>
             </div>
           </div>
@@ -501,6 +659,21 @@ export function PriceAdjustmentModal({
                   {result.credit_note_number && <p>Avoir n° {result.credit_note_number}</p>}
                 </div>
               </div>
+            ) : adjustmentOutcome(result.status) === "awaiting" ? (
+              <div className="flex items-start gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-500">
+                <Clock className="mt-0.5 size-4 shrink-0" />
+                <div className="space-y-1">
+                  <p>
+                    Hausse de <strong>{formatCents(result.delta_cents)}</strong> TTC proposée au client (
+                    {fmtHT(result.old_price_ht)} → {fmtHT(result.new_price_ht)}). Un e-mail lui annonce le
+                    nouveau montant et le motif. <strong>Rien n&apos;a été débité.</strong>
+                  </p>
+                  <p>
+                    Après son accord (téléphone ou e-mail), rouvrez « Ajuster le prix » et cliquez sur
+                    « Enregistrer l&apos;accord » dans l&apos;historique. En cas de refus : « Abandonner ».
+                  </p>
+                </div>
+              </div>
             ) : adjustmentOutcome(result.status) === "failed" ? (
               <div
                 role="alert"
@@ -508,13 +681,21 @@ export function PriceAdjustmentModal({
               >
                 <AlertCircle className="mt-0.5 size-4 shrink-0" />
                 <div className="space-y-1">
-                  <p>
-                    Cette demande d&apos;ajustement a échoué ({fmtHT(result.old_price_ht)} →{" "}
-                    {fmtHT(result.new_price_ht)}). Vérifiez la course et l&apos;historique avant toute
-                    nouvelle demande.
-                  </p>
+                  {result.withdrawn_at ? (
+                    <p>
+                      Proposition abandonnée ({fmtHT(result.old_price_ht)} → {fmtHT(result.new_price_ht)}) :
+                      rien n&apos;a été débité, le client en est informé par e-mail.
+                    </p>
+                  ) : (
+                    <p>
+                      Cette demande d&apos;ajustement a échoué ({fmtHT(result.old_price_ht)} →{" "}
+                      {fmtHT(result.new_price_ht)}). Vérifiez la course et l&apos;historique avant toute
+                      nouvelle demande.
+                    </p>
+                  )}
                   {result.failure_reason && <p>Cause : {result.failure_reason}</p>}
                   {closureSummary(result) && <p>{closureSummary(result)}</p>}
+                  {withdrawnSummary(result) && <p>{withdrawnSummary(result)}</p>}
                 </div>
               </div>
             ) : (
@@ -707,7 +888,174 @@ export function PriceAdjustmentModal({
           </div>
         )}
 
-        {step !== "confirm" && step !== "close" && step !== "closeConfirm" && (history.data?.adjustments.length ?? 0) > 0 && (
+        {step === "agree" && agreeing && (
+          <form onSubmit={goToAgreeConfirm} className="space-y-4 p-5">
+            <div className="flex items-start gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-500">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+              <div className="space-y-1">
+                <p>
+                  Hausse de <strong>{formatCents(agreeing.delta_cents)}</strong> TTC proposée au client (
+                  {fmtHT(agreeing.old_price_ht)} → {fmtHT(agreeing.new_price_ht)}).
+                </p>
+                {proposalSummary(agreeing) && <p className="break-words">{proposalSummary(agreeing)}</p>}
+                <p>Enregistrez l&apos;accord du client : le complément sera ensuite débité sur sa carte.</p>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="agree-at" className="text-sm font-medium">
+                Date et heure de l&apos;accord
+              </label>
+              <Input
+                id="agree-at"
+                type="datetime-local"
+                value={agreedAt}
+                max={toDateTimeLocal(new Date())}
+                onChange={(e) => setAgreedAt(e.target.value)}
+              />
+            </div>
+
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium">Accord donné par</legend>
+              <div className="flex flex-wrap gap-x-5 gap-y-1">
+                {(["phone", "email"] as const).map((c) => (
+                  <label key={c} className="flex items-center gap-2.5 text-sm max-lg:min-h-11">
+                    <input
+                      type="radio"
+                      name="agree-channel"
+                      className="size-4 shrink-0 accent-primary"
+                      checked={agreeChannel === c}
+                      onChange={() => setAgreeChannel(c)}
+                    />
+                    {AGREEMENT_CHANNEL_LABEL[c]}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+
+            <div className="space-y-1.5">
+              <label htmlFor="agree-comment" className="text-sm font-medium">
+                Commentaire
+              </label>
+              <Textarea
+                id="agree-comment"
+                value={agreeComment}
+                onChange={(e) => setAgreeComment(e.target.value)}
+                rows={3}
+                maxLength={REASON_MAX_LENGTH}
+                placeholder="Ex : appel du client à 10 h 30, d'accord pour le nouveau montant"
+              />
+              <p className="text-right text-xs text-muted-foreground">
+                {[...agreeComment].length} / {REASON_MAX_LENGTH}
+              </p>
+            </div>
+
+            {error && (
+              <p role="alert" className="text-xs text-destructive">
+                {error}
+              </p>
+            )}
+
+            <div className="flex gap-2">
+              <Button type="button" variant="outline" className="flex-1" onClick={backToForm}>
+                Annuler
+              </Button>
+              <Button type="submit" className="flex-1">
+                Continuer
+              </Button>
+            </div>
+          </form>
+        )}
+
+        {step === "agreeConfirm" && agreeing && agreeChannel && (
+          <div className="space-y-4 p-5">
+            <p className="text-base font-semibold">
+              Débiter {formatCents(agreeing.delta_cents)} sur la carte du client ?
+            </p>
+            <div className="space-y-1 rounded-lg bg-accent/40 px-3 py-2.5 text-sm text-muted-foreground">
+              <p>
+                Prix : {fmtHT(agreeing.old_price_ht)} → {fmtHT(agreeing.new_price_ht)}
+              </p>
+              <p>
+                Accord du client le{" "}
+                {new Date(agreedAt).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })} (
+                {AGREEMENT_CHANNEL_LABEL[agreeChannel].toLowerCase()})
+              </p>
+              <p className="break-words">Commentaire : {agreeComment.trim()}</p>
+              <p>Accord enregistré à votre nom.</p>
+            </div>
+            {error && (
+              <p role="alert" className="text-xs text-destructive">
+                {error}
+              </p>
+            )}
+            <div className="flex gap-2">
+              {agreeLocked ? (
+                <Button type="button" variant="outline" className="flex-1" disabled={busy} onClick={close}>
+                  Fermer
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="flex-1"
+                  disabled={busy}
+                  onClick={() => {
+                    setError(null)
+                    setStep("agree")
+                  }}
+                >
+                  Modifier
+                </Button>
+              )}
+              <Button type="button" className="flex-1" disabled={busy} onClick={sendAgreement}>
+                {agreeMutation.isPending && <Loader2 className="mr-1.5 size-3.5 animate-spin" />}
+                {agreeLocked ? "Réessayer" : "Débiter"}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {step === "withdraw" && agreeing && (
+          <form onSubmit={sendWithdraw} className="space-y-4 p-5">
+            <p className="text-base font-semibold">
+              Abandonner la hausse de {formatCents(agreeing.delta_cents)} proposée au client ?
+            </p>
+            <p className="text-sm text-muted-foreground">
+              Rien ne sera débité et le prix reste inchangé. Un e-mail informe le client que la hausse est
+              abandonnée.
+            </p>
+            <div className="space-y-1.5">
+              <label htmlFor="withdraw-reason" className="text-sm font-medium">
+                Motif (non envoyé au client)
+              </label>
+              <Textarea
+                id="withdraw-reason"
+                value={withdrawReason}
+                onChange={(e) => setWithdrawReason(e.target.value)}
+                rows={2}
+                maxLength={REASON_MAX_LENGTH}
+                placeholder="Ex : refus du client au téléphone"
+              />
+            </div>
+            {error && (
+              <p role="alert" className="text-xs text-destructive">
+                {error}
+              </p>
+            )}
+            <div className="flex gap-2">
+              <Button type="button" variant="outline" className="flex-1" disabled={busy} onClick={backToForm}>
+                Annuler
+              </Button>
+              <Button type="submit" variant="destructive" className="flex-1" disabled={busy}>
+                {withdrawMutation.isPending && <Loader2 className="mr-1.5 size-3.5 animate-spin" />}
+                Abandonner
+              </Button>
+            </div>
+          </form>
+        )}
+
+        {!historyHidden && (history.data?.adjustments.length ?? 0) > 0 && (
           <div className="space-y-2 border-t border-border px-5 py-4">
             <p className="text-sm font-medium">Ajustements précédents</p>
             <ul className="space-y-2 text-xs text-muted-foreground">
@@ -730,6 +1078,24 @@ export function PriceAdjustmentModal({
                     <p className="break-words text-destructive">Cause : {a.failure_reason}</p>
                   )}
                   {closureSummary(a) && <p className="break-words">{closureSummary(a)}</p>}
+                  {proposalSummary(a) && <p className="break-words">{proposalSummary(a)}</p>}
+                  {agreementSummary(a) && <p className="break-words">{agreementSummary(a)}</p>}
+                  {withdrawnSummary(a) && <p className="break-words">{withdrawnSummary(a)}</p>}
+                  {isAwaitingAgreement(a) && (
+                    <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium text-amber-500">En attente de l&apos;accord du client</span>
+                      {step === "form" && (
+                        <div className="flex flex-wrap gap-1.5">
+                          <Button size="sm" variant="outline" className="h-7" onClick={() => startAgree(a)}>
+                            Enregistrer l&apos;accord
+                          </Button>
+                          <Button size="sm" variant="outline" className="h-7" onClick={() => startWithdraw(a)}>
+                            Abandonner
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                   {a.status === "pending" && (
                     <div className="mt-1.5 flex items-center justify-between gap-2">
                       <span className="font-medium text-amber-500">Opération interrompue</span>
@@ -765,7 +1131,7 @@ export function PriceAdjustmentModal({
           </div>
         )}
         {/* Historique non chargé : le dire (une opération interrompue à reprendre peut s'y trouver) */}
-        {step !== "confirm" && step !== "close" && step !== "closeConfirm" && history.error && !history.data && (
+        {!historyHidden && history.error && !history.data && (
           <div className="border-t border-border px-5 py-4">
             <LoadError
               title="Ajustements précédents indisponibles"
