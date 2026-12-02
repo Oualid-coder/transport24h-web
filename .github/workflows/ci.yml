@@ -3,10 +3,14 @@ name: CI
 on:
   # Sur main, la CI tourne dans la CD (cd.yml l'appelle par workflow_call et ne déploie
   # que si elle est verte) : pas de second passage ici pour le même commit.
+  # Documentation seule (que des fichiers .md, racine comprise) : pas de CI. Une poussée
+  # ou une PR qui touche aussi un autre fichier lance tout. workflow_call n'a pas de filtre.
   push:
     branches-ignore: ["main"]
+    paths-ignore: ["**/*.md"]
   pull_request:
     branches: ["**"]
+    paths-ignore: ["**/*.md"]
   workflow_call:
 
 jobs:
