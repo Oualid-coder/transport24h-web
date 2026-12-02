@@ -26,9 +26,11 @@ import type {
   PaymentIntent,
   PaginatedBookings,
   PriceAdjustment,
+  PriceAdjustmentAgreementBody,
   PriceAdjustmentBody,
   PriceAdjustmentCloseBody,
   PriceAdjustmentPreview,
+  PriceAdjustmentWithdrawBody,
   PricingConfig,
   RefundResult,
   RegisterBody,
@@ -434,6 +436,33 @@ export function closePriceAdjustment(
 ): Promise<{ adjustment: PriceAdjustment }> {
   return apiFetch<{ adjustment: PriceAdjustment }>(
     `/admin/bookings/${bookingId}/price-adjustments/${adjustmentId}/close`,
+    { method: "POST", body: JSON.stringify(body) },
+  )
+}
+
+// POST /admin/bookings/{id}/price-adjustments/{adjustment_id}/agreement — accord du client sur une hausse
+// proposée (e-mail parti), puis débit du complément. Mêmes réponses que la création (402 refus, 503 incertain :
+// renvoyer le même accord) ; 409 proposition qui n'attend plus, e-mail pas encore parti ; 422 saisie invalide.
+export function recordPriceIncreaseAgreement(
+  bookingId: string,
+  adjustmentId: string,
+  body: PriceAdjustmentAgreementBody,
+): Promise<{ adjustment: PriceAdjustment }> {
+  return apiFetch<{ adjustment: PriceAdjustment }>(
+    `/admin/bookings/${bookingId}/price-adjustments/${adjustmentId}/agreement`,
+    { method: "POST", body: JSON.stringify(body) },
+  )
+}
+
+// POST /admin/bookings/{id}/price-adjustments/{adjustment_id}/withdraw — abandon d'une hausse proposée (refus du
+// client) : rien n'est débité, e-mail au client. 409 si la proposition n'attend plus d'accord.
+export function withdrawPriceIncrease(
+  bookingId: string,
+  adjustmentId: string,
+  body: PriceAdjustmentWithdrawBody,
+): Promise<{ adjustment: PriceAdjustment }> {
+  return apiFetch<{ adjustment: PriceAdjustment }>(
+    `/admin/bookings/${bookingId}/price-adjustments/${adjustmentId}/withdraw`,
     { method: "POST", body: JSON.stringify(body) },
   )
 }

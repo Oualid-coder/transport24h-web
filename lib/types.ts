@@ -261,11 +261,28 @@ export interface PriceAdjustmentPreview {
 }
 
 // Corps de POST /admin/bookings/{id}/price-adjustments
+// Baisse (et reprise d'une ligne « pending ») : client_agreed. Hausse : propose_increase (étape 1, mail au
+// client, aucun débit) ; l'API refuse une nouvelle hausse sans proposition.
 export interface PriceAdjustmentBody {
   new_price_ht: number
   reason: string
-  client_agreed: true
+  client_agreed?: true
+  propose_increase?: true
   request_id: string // UUID v4 : le même pour chaque nouvel essai de la même opération
+}
+
+export type PriceAdjustmentAgreementChannel = "email" | "phone"
+
+// Corps de POST /admin/bookings/{id}/price-adjustments/{adjustment_id}/agreement (accord du client, puis débit)
+export interface PriceAdjustmentAgreementBody {
+  agreed_at: string // RFC 3339
+  channel: PriceAdjustmentAgreementChannel
+  comment: string
+}
+
+// Corps de POST /admin/bookings/{id}/price-adjustments/{adjustment_id}/withdraw (abandon de la proposition)
+export interface PriceAdjustmentWithdrawBody {
+  reason: string
 }
 
 export interface PriceAdjustment {
@@ -293,6 +310,19 @@ export interface PriceAdjustment {
   closure_reason?: string | null
   // Baisse réservée : parts du remboursement réparti (ordre de saisie de l'issue « partial »)
   refund_parts?: PriceAdjustmentRefundPart[]
+  // Hausse proposée au client (statut « awaiting_client ») et accord enregistré. Absents : ancienne API.
+  client_notified_at?: string | null
+  proposal_mail_state?: "pending" | "sent" | "failed" | null
+  proposal_mail_sent_at?: string | null
+  client_agreed_at?: string | null
+  client_agreement_channel?: PriceAdjustmentAgreementChannel | null
+  client_agreement_comment?: string | null
+  client_agreement_recorded_by?: string | null
+  client_agreement_recorded_by_name?: string | null
+  client_agreement_recorded_at?: string | null
+  withdrawn_by?: string | null
+  withdrawn_by_name?: string | null
+  withdrawn_at?: string | null
 }
 
 export interface PriceAdjustmentRefundPart {
@@ -544,6 +574,7 @@ export interface CompanyDetail {
 }
 
 export type ReportView = "admin" | "company"
+export type ReportStatusFilter = "all" | "done" | "cancelled" | "upcoming"
 export type ReportHistoryType =
   | "address"
   | "schedule"
@@ -574,28 +605,17 @@ export interface ReportBooking {
   history: { at: string; type: ReportHistoryType | string; detail: string }[]
   photos: { before: boolean; after: boolean; admin_url: string | null }
   // Vue admin seulement : clé absente en vue company
-  // tva : TVA de la course arrondie au centime ; ttc = ht + tva (absent d'une API antérieure)
-  reference_price?: { ht: number; vat_rate: number; tva?: number; ttc: number; indicative: true }
-}
-
-// Catégories du relevé : réalisées (done), annulées (cancelled), non réalisées (not_done : tout autre
-// statut). Totaux séparés : aucun total n'additionne deux catégories. Montants en centimes.
-export type ReportCategory = "done" | "cancelled" | "not_done"
-
-export interface ReportCategoryTotals {
-  count: number
-  distance_km: number
-  volume_m3: number
-  // Vue admin seulement : clé absente en vue company
-  reference_price?: { ht_cents: number; tva_cents: number; ttc_cents: number }
+  reference_price?: { ht: number; vat_rate: number; ttc: number; indicative: true }
 }
 
 export interface ReportTotals {
-  count: number // nombre de lignes du relevé (contrôle), jamais un total de montants
-  // upcoming / other : non réalisées à venir / date prévue passée
+  count: number
   by_status: { done: number; cancelled: number; upcoming: number; other: number }
-  // Absent d'une API antérieure (totaux par catégorie pas encore déployés)
-  categories?: Record<ReportCategory, ReportCategoryTotals>
+  distance_km: number
+  volume_m3: number
+  // Vue admin seulement : clés absentes en vue company
+  reference_price_ht?: number
+  reference_price_ttc?: number
 }
 
 // GET /admin/companies/{id}/bookings-report et GET /b2b/bookings-report
