@@ -5,7 +5,8 @@ import { errorMessage } from "@/lib/error-message"
 import type {
   BookingsReport,
   ReportBooking,
-  ReportStatusFilter,
+  ReportCategory,
+  ReportCategoryTotals,
   ReportTotals,
   ReportView,
 } from "@/lib/types"
@@ -14,18 +15,12 @@ export const PARIS_TIMEZONE = "Europe/Paris"
 
 // ── Périodes (dates civiles AAAA-MM-JJ, jamais de calcul en millisecondes) ─────
 
+// Aucun filtre de statut : le relevé liste toujours toutes les courses de la période, annulées
+// comprises, pour qu'aucun document ne masque une course.
 export interface ReportFilters {
   from: string
   to: string
-  status: ReportStatusFilter
 }
-
-export const STATUS_FILTERS: { value: ReportStatusFilter; label: string }[] = [
-  { value: "all", label: "Toutes" },
-  { value: "done", label: "Réalisées" },
-  { value: "cancelled", label: "Annulées" },
-  { value: "upcoming", label: "À venir" },
-]
 
 const pad = (n: number) => String(n).padStart(2, "0")
 
@@ -115,7 +110,7 @@ export type ReportFormat = "json" | "xlsx" | "pdf"
 export type ReportTarget = { view: "admin"; companyId: string } | { view: "company" }
 
 export function reportQuery(filters: ReportFilters): string {
-  return new URLSearchParams({ from: filters.from, to: filters.to, status: filters.status }).toString()
+  return new URLSearchParams({ from: filters.from, to: filters.to }).toString()
 }
 
 export function reportPath(target: ReportTarget, format: ReportFormat, filters: ReportFilters): string {
@@ -259,11 +254,75 @@ export const formatM3 = (n: number) => `${NUMBER.format(n)} m³`
 export const formatEuro = (n: number) => EURO.format(n)
 
 export const REFERENCE_PRICE_NOTE = "Prix de référence indicatif, interne"
-// Contrat final : distance, volume et prix de référence totalisés hors courses annulées
-export function totalsNote(view: ReportView): string {
-  return view === "admin"
-    ? "Distance, volume et prix de référence : hors courses annulées."
-    : "Distance et volume : hors courses annulées."
+
+// Mêmes catégories, définitions et règle d'arrondi que les exports de l'API
+// (internal/domain/booking_report.go) : totaux séparés, aucun total n'additionne deux catégories.
+export const REPORT_CATEGORIES: { key: ReportCategory; label: string; definition: string }[] = [
+  { key: "done", label: "Réalisées", definition: "courses au statut « Réalisée » (terminées par le chauffeur)." },
+  {
+    key: "cancelled",
+    label: "Annulées",
+    definition: "courses au statut « Annulée », listées pour mémoire avec leur date d'annulation.",
+  },
+  {
+    key: "not_done",
+    label: "Non réalisées",
+    definition:
+      "toutes les autres courses de la période, ni réalisées ni annulées, quel que soit leur statut " +
+      "(en attente de paiement, paiement en cours ou refusé, en attente de validation, confirmée, " +
+      "chauffeur affecté) : « date prévue passée » = date prévue antérieure à la génération du relevé, " +
+      "course jamais terminée ; « à venir » = date prévue à partir de la génération du relevé.",
+  },
+]
+
+export const REPORT_CONTENT_NOTE =
+  "Toutes les courses de la période sont listées, annulées comprises, avec leur statut (aucun filtre). " +
+  "Chaque total porte sur une seule catégorie : aucun total n'additionne deux catégories."
+
+export const REPORT_ROUNDING_NOTE =
+  "Arrondi : TVA de chaque course = prix HT × taux de TVA, arrondie au centime le plus proche " +
+  "(un demi-centime est arrondi au centime supérieur) ; TTC de chaque course = HT + TVA ; " +
+  "HT, TVA et TTC d'une catégorie = sommes des montants des courses de cette catégorie."
+
+export const formatEuroCents = (cents: number) => formatEuro(cents / 100)
+
+export interface CategoryRow {
+  key: ReportCategory
+  label: string
+  count: string
+  distance: string
+  volume: string
+  // Vue admin seulement
+  ht?: string
+  tva?: string
+  ttc?: string
+  // Non réalisées seulement : date prévue passée / à venir
+  detail?: string
+}
+
+// Une ligne par catégorie, jamais de ligne qui cumule deux catégories. null si l'API ne fournit pas
+// encore les catégories (ancienne version pendant un déploiement).
+export function reportCategoryRows(view: ReportView, totals: ReportTotals): CategoryRow[] | null {
+  const cats = totals.categories
+  if (!cats) return null
+  return REPORT_CATEGORIES.map(({ key, label }) => {
+    const c: ReportCategoryTotals | undefined = cats[key]
+    const row: CategoryRow = {
+      key,
+      label,
+      count: String(c?.count ?? 0),
+      distance: formatKm(c?.distance_km ?? 0),
+      volume: formatM3(c?.volume_m3 ?? 0),
+    }
+    if (view === "admin" && c?.reference_price) {
+      row.ht = formatEuroCents(c.reference_price.ht_cents)
+      row.tva = formatEuroCents(c.reference_price.tva_cents)
+      row.ttc = formatEuroCents(c.reference_price.ttc_cents)
+    }
+    if (key === "not_done")
+      row.detail = `dont date prévue passée : ${totals.by_status.other} · dont à venir : ${totals.by_status.upcoming}`
+    return row
+  })
 }
 
 // Colonnes du tableau. Le rendu company ne reçoit jamais les colonnes réservées à l'admin.
@@ -304,32 +363,6 @@ export function reportColumns(view: ReportView): ReportColumn[] {
   return view === "admin" ? [...COMMON_COLUMNS, ...ADMIN_ONLY_COLUMNS] : COMMON_COLUMNS
 }
 
-export interface TotalsLine {
-  label: string
-  value: string
-  adminOnly?: true
-}
-
-export function reportTotalsLines(view: ReportView, totals: ReportTotals): TotalsLine[] {
-  const s = totals.by_status
-  const lines: TotalsLine[] = [
-    { label: "Courses", value: String(totals.count) },
-    { label: "Réalisées", value: String(s.done) },
-    { label: "Annulées", value: String(s.cancelled) },
-    { label: "À venir", value: String(s.upcoming) },
-    { label: "Autres", value: String(s.other) },
-    { label: "Distance totale", value: formatKm(totals.distance_km) },
-    { label: "Volume total", value: formatM3(totals.volume_m3) },
-  ]
-  if (view === "admin") {
-    if (typeof totals.reference_price_ht === "number")
-      lines.push({ label: "Prix de référence HT (indicatif, interne)", value: formatEuro(totals.reference_price_ht), adminOnly: true })
-    if (typeof totals.reference_price_ttc === "number")
-      lines.push({ label: "Prix de référence TTC (indicatif, interne)", value: formatEuro(totals.reference_price_ttc), adminOnly: true })
-  }
-  return lines
-}
-
 // Garde-fou de la vue company : même si l'API renvoyait par erreur une donnée réservée à l'admin,
 // elle est retirée avant le rendu (prix de référence, lien photos admin, nom de famille du chauffeur).
 export function sanitizeReport(report: BookingsReport, view: ReportView): BookingsReport {
@@ -344,8 +377,15 @@ export function sanitizeReport(report: BookingsReport, view: ReportView): Bookin
     return copy
   })
   const totals: ReportTotals = { ...report.totals, by_status: { ...report.totals.by_status } }
-  delete totals.reference_price_ht
-  delete totals.reference_price_ttc
+  const cats = report.totals.categories
+  if (cats) {
+    const strip = (c: ReportCategoryTotals): ReportCategoryTotals => {
+      const copy = { ...c }
+      delete copy.reference_price
+      return copy
+    }
+    totals.categories = { done: strip(cats.done), cancelled: strip(cats.cancelled), not_done: strip(cats.not_done) }
+  }
   return { ...report, view: "company", bookings, totals }
 }
 

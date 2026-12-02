@@ -544,7 +544,6 @@ export interface CompanyDetail {
 }
 
 export type ReportView = "admin" | "company"
-export type ReportStatusFilter = "all" | "done" | "cancelled" | "upcoming"
 export type ReportHistoryType =
   | "address"
   | "schedule"
@@ -575,17 +574,28 @@ export interface ReportBooking {
   history: { at: string; type: ReportHistoryType | string; detail: string }[]
   photos: { before: boolean; after: boolean; admin_url: string | null }
   // Vue admin seulement : clé absente en vue company
-  reference_price?: { ht: number; vat_rate: number; ttc: number; indicative: true }
+  // tva : TVA de la course arrondie au centime ; ttc = ht + tva (absent d'une API antérieure)
+  reference_price?: { ht: number; vat_rate: number; tva?: number; ttc: number; indicative: true }
+}
+
+// Catégories du relevé : réalisées (done), annulées (cancelled), non réalisées (not_done : tout autre
+// statut). Totaux séparés : aucun total n'additionne deux catégories. Montants en centimes.
+export type ReportCategory = "done" | "cancelled" | "not_done"
+
+export interface ReportCategoryTotals {
+  count: number
+  distance_km: number
+  volume_m3: number
+  // Vue admin seulement : clé absente en vue company
+  reference_price?: { ht_cents: number; tva_cents: number; ttc_cents: number }
 }
 
 export interface ReportTotals {
-  count: number
+  count: number // nombre de lignes du relevé (contrôle), jamais un total de montants
+  // upcoming / other : non réalisées à venir / date prévue passée
   by_status: { done: number; cancelled: number; upcoming: number; other: number }
-  distance_km: number
-  volume_m3: number
-  // Vue admin seulement : clés absentes en vue company
-  reference_price_ht?: number
-  reference_price_ttc?: number
+  // Absent d'une API antérieure (totaux par catégorie pas encore déployés)
+  categories?: Record<ReportCategory, ReportCategoryTotals>
 }
 
 // GET /admin/companies/{id}/bookings-report et GET /b2b/bookings-report
