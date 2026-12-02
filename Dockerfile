@@ -4,6 +4,14 @@
 FROM node:22.23.5-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS builder
 WORKDIR /app
 
+# Correctif de sécurité Alpine absent du digest ci-dessus (le tag n'a pas été republié) :
+# zlib 1.4-r0, version exacte. openssl 3.5.10-r0 (libssl3, libcrypto3) n'est éligible qu'à partir
+# du 15/12 (règle des 14 jours) : il sera monté à ce moment-là. Ces bibliothèques système ne servent
+# qu'à apk et à busybox : node embarque sa propre OpenSSL et son propre zlib. Si Alpine publie une
+# révision plus récente, l'ancienne disparaît du dépôt et ce RUN échoue : monter alors la version ici
+# (ou passer à un digest qui la contient) dans les deux étages.
+RUN apk add --no-cache zlib=1.4-r0
+
 COPY package.json package-lock.json ./
 RUN npm ci
 
@@ -23,6 +31,9 @@ RUN npm run build
 # ── Stage 2 : runner ─────────────────────────────────────────────────────────
 FROM node:22.23.5-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS runner
 WORKDIR /app
+
+# Même correctif Alpine que l'étage de build (voir plus haut).
+RUN apk add --no-cache zlib=1.4-r0
 
 ENV NODE_ENV=production
 
