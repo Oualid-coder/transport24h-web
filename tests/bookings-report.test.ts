@@ -18,7 +18,6 @@ import {
   parisToday,
   photosApiPath,
   photosErrorMessage,
-  totalsNote,
   recentMonths,
   reportColumns,
   reportErrorMessage,
@@ -26,7 +25,8 @@ import {
   companyErrorMessage,
   reportFilename,
   reportPath,
-  reportTotalsLines,
+  reportCategoryRows,
+  REPORT_CATEGORIES,
   sanitizeReport,
   statusLabel,
   validatePeriod,
@@ -49,7 +49,7 @@ function mockFetch(handler: (url: string) => Response): Call[] {
   return calls
 }
 
-const NOV: ReportFilters = { from: "2026-11-01", to: "2026-11-30", status: "all" }
+const NOV: ReportFilters = { from: "2026-11-01", to: "2026-11-30" }
 
 // ── Mois ──────────────────────────────────────────────────────────────────────
 
@@ -92,20 +92,22 @@ test("dates saisies : format, existence, ordre", () => {
 
 // ── Requêtes ──────────────────────────────────────────────────────────────────
 
-test("chemins : admin avec l'entreprise, company sans aucun identifiant d'entreprise", () => {
+test("chemins : admin avec l'entreprise, company sans aucun identifiant d'entreprise, jamais de filtre de statut", () => {
   assert.equal(
     reportPath({ view: "admin", companyId: "c 1/x" }, "json", NOV),
-    "/admin/companies/c%201%2Fx/bookings-report?from=2026-11-01&to=2026-11-30&status=all",
+    "/admin/companies/c%201%2Fx/bookings-report?from=2026-11-01&to=2026-11-30",
   )
+  // Un champ status parasite (ancien filtre) n'est jamais recopié : le relevé liste toutes les courses
+  const legacy = { ...NOV, status: "done" } as ReportFilters
   assert.equal(
-    reportPath({ view: "admin", companyId: "c1" }, "xlsx", { ...NOV, status: "done" }),
-    "/admin/companies/c1/bookings-report.xlsx?from=2026-11-01&to=2026-11-30&status=done",
+    reportPath({ view: "admin", companyId: "c1" }, "xlsx", legacy),
+    "/admin/companies/c1/bookings-report.xlsx?from=2026-11-01&to=2026-11-30",
   )
   for (const format of ["json", "xlsx", "pdf"] as const) {
-    const path = reportPath({ view: "company" }, format, { ...NOV, status: "cancelled" })
+    const path = reportPath({ view: "company" }, format, legacy)
     assert.ok(path.startsWith(`/b2b/bookings-report${format === "json" ? "" : "." + format}?`), path)
     const qs = new URLSearchParams(path.split("?")[1])
-    assert.deepEqual([...qs.keys()], ["from", "to", "status"])
+    assert.deepEqual([...qs.keys()], ["from", "to"])
     assert.doesNotMatch(path, /company/)
   }
 })
@@ -127,8 +129,8 @@ test("vue company : requêtes JSON et export envoyées sans company_id, via le p
   await getBookingsReport({ view: "company" }, filters)
   const { blob, filename } = await downloadBookingsReport({ view: "company" }, filters, "pdf")
   assert.deepEqual(calls.map((c) => c.url), [
-    "/api/proxy/b2b/bookings-report?from=2026-11-01&to=2026-11-30&status=all",
-    "/api/proxy/b2b/bookings-report.pdf?from=2026-11-01&to=2026-11-30&status=all",
+    "/api/proxy/b2b/bookings-report?from=2026-11-01&to=2026-11-30",
+    "/api/proxy/b2b/bookings-report.pdf?from=2026-11-01&to=2026-11-30",
   ])
   assert.equal(filename, "releve-acme-2026-11-01_2026-11-30.pdf")
   assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), pdf)
@@ -169,7 +171,7 @@ function booking(over: Partial<ReportBooking> = {}): ReportBooking {
     history_recorded: true,
     history: [],
     photos: { before: true, after: false, admin_url: "/admin/bookings/b1/photos" },
-    reference_price: { ht: 500, vat_rate: 0.2, ttc: 600, indicative: true },
+    reference_price: { ht: 500, vat_rate: 20, tva: 100, ttc: 600, indicative: true },
     ...over,
   }
 }
@@ -182,12 +184,13 @@ function adminReport(): BookingsReport {
     generated_at: "2026-11-24T10:00:00Z",
     bookings: [booking()],
     totals: {
-      count: 1,
-      by_status: { done: 1, cancelled: 0, upcoming: 0, other: 0 },
-      distance_km: 465.2,
-      volume_m3: 12,
-      reference_price_ht: 500,
-      reference_price_ttc: 600,
+      count: 4,
+      by_status: { done: 1, cancelled: 1, upcoming: 1, other: 1 },
+      categories: {
+        done: { count: 1, distance_km: 465.2, volume_m3: 12, reference_price: { ht_cents: 50000, tva_cents: 10000, ttc_cents: 60000 } },
+        cancelled: { count: 1, distance_km: 10, volume_m3: 6, reference_price: { ht_cents: 99999, tva_cents: 20000, ttc_cents: 119999 } },
+        not_done: { count: 2, distance_km: 0.3, volume_m3: 0.3, reference_price: { ht_cents: 3338, tva_cents: 184, ttc_cents: 3522 } },
+      },
     },
   }
 }
@@ -202,23 +205,32 @@ test("colonnes : la vue company n'a aucune colonne de prix, la vue admin la marq
   assert.deepEqual(admin.slice(0, company.length), company)
 })
 
-test("totaux : prix de référence en vue admin seulement, même si l'API les renvoyait en vue company", () => {
+test("totaux : une ligne par catégorie (aucun cumul), montants en vue admin seulement", () => {
   const totals = adminReport().totals
-  const company = reportTotalsLines("company", totals)
-  assert.ok(!company.some((l) => /prix/i.test(l.label) || l.value.includes("€")))
-  assert.deepEqual(company.map((l) => l.label), [
-    "Courses", "Réalisées", "Annulées", "À venir", "Autres", "Distance totale", "Volume total",
+  const company = reportCategoryRows("company", totals)
+  assert.ok(company)
+  assert.deepEqual(company.map((r) => [r.key, r.label, r.count]), [
+    ["done", "Réalisées", "1"],
+    ["cancelled", "Annulées", "1"],
+    ["not_done", "Non réalisées", "2"],
   ])
-  const admin = reportTotalsLines("admin", totals)
-  assert.deepEqual(admin.slice(-2).map((l) => [l.label, l.value.replace(/\s/g, " ")]), [
-    ["Prix de référence HT (indicatif, interne)", "500,00 €"],
-    ["Prix de référence TTC (indicatif, interne)", "600,00 €"],
+  assert.ok(!JSON.stringify(company).includes("€"))
+  assert.ok(company.every((r) => r.ht === undefined && r.tva === undefined && r.ttc === undefined))
+  assert.equal(company[2].detail, "dont date prévue passée : 1 · dont à venir : 1")
+  const admin = reportCategoryRows("admin", totals)
+  const norm = (s?: string) => s?.replace(/\s/g, " ")
+  assert.deepEqual(admin?.map((r) => [norm(r.ht), norm(r.tva), norm(r.ttc)]), [
+    ["500,00 €", "100,00 €", "600,00 €"],
+    ["999,99 €", "200,00 €", "1 199,99 €"],
+    ["33,38 €", "1,84 €", "35,22 €"],
   ])
+  // API antérieure (pendant un déploiement) : pas de catégories, aucun total mélangé affiché
+  assert.equal(reportCategoryRows("admin", { count: 1, by_status: { done: 1, cancelled: 0, upcoming: 0, other: 0 } }), null)
 })
 
-test("totaux : mention « hors courses annulées » (prix cités en vue admin seulement)", () => {
-  assert.equal(totalsNote("admin"), "Distance, volume et prix de référence : hors courses annulées.")
-  assert.equal(totalsNote("company"), "Distance et volume : hors courses annulées.")
+test("catégories : libellés et définitions identiques aux exports de l'API", () => {
+  assert.deepEqual(REPORT_CATEGORIES.map((c) => c.label), ["Réalisées", "Annulées", "Non réalisées"])
+  assert.match(REPORT_CATEGORIES[2].definition, /^toutes les autres courses de la période, ni réalisées ni annulées/)
 })
 
 test("garde-fou company : prix, lien photos admin et nom du chauffeur retirés avant le rendu", () => {
@@ -227,8 +239,7 @@ test("garde-fou company : prix, lien photos admin et nom du chauffeur retirés a
   assert.equal("reference_price" in b, false)
   assert.equal(b.photos.admin_url, null)
   assert.equal(b.driver?.last_name, null)
-  assert.equal("reference_price_ht" in clean.totals, false)
-  assert.equal("reference_price_ttc" in clean.totals, false)
+  for (const c of Object.values(clean.totals.categories ?? {})) assert.equal("reference_price" in c, false)
   assert.doesNotMatch(JSON.stringify(clean), /Durand|admin\/bookings|reference_price/)
   // Vue admin : inchangée
   assert.deepEqual(sanitizeReport(adminReport(), "admin"), adminReport())
@@ -345,8 +356,7 @@ test("erreurs : 422 de l'API, 404 (entreprise inconnue ou route absente), 403", 
     "Date invalide : format attendu AAAA-MM-JJ.",
     "La date de fin doit être postérieure ou égale à la date de début.",
     "La période ne peut pas dépasser 366 jours.",
-    "Statut invalide : all, done, cancelled ou upcoming.",
-    "Plus de 5 000 courses sur la période : réduisez la période ou filtrez par statut.",
+    "Plus de 5 000 courses sur la période : réduisez la période.",
   ]) {
     assert.equal(reportErrorMessage(new ApiError(422, msg), "company"), msg)
     assert.equal(exportErrorMessage(new ApiError(422, msg), "admin"), msg)

@@ -2,7 +2,7 @@
 
 // Relevé des courses d'une entreprise, partagé par la page admin d'une entreprise (vue « admin ») et
 // l'espace entreprise (vue « company »). Les colonnes et totaux viennent de reportColumns /
-// reportTotalsLines : le rendu company ne contient aucune colonne réservée à l'admin.
+// reportCategoryRows : le rendu company ne contient aucune colonne réservée à l'admin.
 import { Fragment, useMemo, useState } from "react"
 import Image from "next/image"
 import { useQuery } from "@tanstack/react-query"
@@ -14,7 +14,9 @@ import { saveBlob } from "@/lib/download"
 import {
   NOT_RECORDED,
   REFERENCE_PRICE_NOTE,
-  STATUS_FILTERS,
+  REPORT_CATEGORIES,
+  REPORT_CONTENT_NOTE,
+  REPORT_ROUNDING_NOTE,
   cancelNoticeLabel,
   completedLabel,
   creatorName,
@@ -28,11 +30,10 @@ import {
   historyTypeLabel,
   photosApiPath,
   photosErrorMessage,
-  totalsNote,
   recentMonths,
   reportColumns,
   reportErrorMessage,
-  reportTotalsLines,
+  reportCategoryRows,
   retryUnlessClientError,
   sanitizeReport,
   statusLabel,
@@ -41,7 +42,7 @@ import {
   type ReportFilters,
   type ReportTarget,
 } from "@/lib/bookings-report"
-import type { ReportBooking, ReportStatusFilter, ReportView } from "@/lib/types"
+import type { ReportBooking, ReportView } from "@/lib/types"
 import { CardField } from "@/components/admin/MobileCard"
 import { useCardLayout } from "@/lib/card-layout"
 
@@ -209,6 +210,70 @@ function Detail({ booking, view }: { booking: ReportBooking; view: ReportView })
   )
 }
 
+// Totaux par catégorie : une ligne par catégorie, aucune ligne ne cumule deux catégories.
+function TotalsByCategory({ view, report }: { view: ReportView; report: NonNullable<ReturnType<typeof sanitizeReport>> }) {
+  const rows = reportCategoryRows(view, report.totals)
+  const admin = view === "admin"
+  return (
+    <div className="rounded-lg border border-border p-3">
+      <p className="mb-2 text-sm font-medium">Totaux par catégorie</p>
+      {rows === null ? (
+        <p className="text-sm text-muted-foreground">Totaux par catégorie indisponibles : service pas encore à jour.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-border text-left text-xs text-muted-foreground">
+                <th scope="col" className="py-1 pr-3 font-medium">Catégorie</th>
+                <th scope="col" className="py-1 pr-3 text-right font-medium">Courses</th>
+                <th scope="col" className="py-1 pr-3 text-right font-medium">Distance</th>
+                <th scope="col" className="py-1 pr-3 text-right font-medium">Volume</th>
+                {admin && (
+                  <>
+                    <th scope="col" className="py-1 pr-3 text-right font-medium">HT réf.</th>
+                    <th scope="col" className="py-1 pr-3 text-right font-medium">TVA réf.</th>
+                    <th scope="col" className="py-1 text-right font-medium">TTC réf.</th>
+                  </>
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.key} className="border-b border-border/50 align-top">
+                  <th scope="row" className="py-1 pr-3 text-left font-medium">
+                    {r.label}
+                    {r.detail && <span className="block text-xs font-normal text-muted-foreground">{r.detail}</span>}
+                  </th>
+                  <td className="py-1 pr-3 text-right whitespace-nowrap">{r.count}</td>
+                  <td className="py-1 pr-3 text-right whitespace-nowrap">{r.distance}</td>
+                  <td className="py-1 pr-3 text-right whitespace-nowrap">{r.volume}</td>
+                  {admin && (
+                    <>
+                      <td className="py-1 pr-3 text-right whitespace-nowrap">{r.ht ?? "—"}</td>
+                      <td className="py-1 pr-3 text-right whitespace-nowrap">{r.tva ?? "—"}</td>
+                      <td className="py-1 text-right whitespace-nowrap">{r.ttc ?? "—"}</td>
+                    </>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <ul className="mt-2 space-y-0.5 text-xs text-muted-foreground">
+        <li>{REPORT_CONTENT_NOTE}</li>
+        {REPORT_CATEGORIES.map((c) => (
+          <li key={c.key}>
+            <span className="font-medium">{c.label}</span> : {c.definition}
+          </li>
+        ))}
+        {admin && <li>{REPORT_ROUNDING_NOTE}</li>}
+      </ul>
+      {admin && <p className="mt-1 text-xs text-amber-600 dark:text-amber-500">{REFERENCE_PRICE_NOTE}.</p>}
+    </div>
+  )
+}
+
 export function BookingsReport({ target, title }: { target: ReportTarget; title: string }) {
   const view = target.view
   const months = useMemo(() => recentMonths(), [])
@@ -217,17 +282,16 @@ export function BookingsReport({ target, title }: { target: ReportTarget; title:
   const [customFrom, setCustomFrom] = useState(months[0].from)
   const [customTo, setCustomTo] = useState(months[0].to)
   const [customError, setCustomError] = useState<string | null>(null)
-  const [status, setStatus] = useState<ReportStatusFilter>("all")
   const [period, setPeriod] = useState({ from: months[0].from, to: months[0].to })
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [exporting, setExporting] = useState<"xlsx" | "pdf" | null>(null)
   const [exportError, setExportError] = useState<string | null>(null)
 
-  const filters: ReportFilters = { from: period.from, to: period.to, status }
+  const filters: ReportFilters = { from: period.from, to: period.to }
   const companyKey = target.view === "admin" ? target.companyId : "me"
 
   const { data, isLoading, isFetching, error } = useQuery({
-    queryKey: ["bookings-report", view, companyKey, filters.from, filters.to, filters.status],
+    queryKey: ["bookings-report", view, companyKey, filters.from, filters.to],
     queryFn: () => getBookingsReport(target, filters),
     retry: retryUnlessClientError,
   })
@@ -335,22 +399,6 @@ export function BookingsReport({ target, title }: { target: ReportTarget; title:
             <Button size="sm" onClick={applyCustom}>Appliquer</Button>
           </>
         )}
-        <div className="flex flex-col gap-1">
-          <label htmlFor={`${idPrefix}-status`} className="text-xs text-muted-foreground">Statut</label>
-          <select
-            id={`${idPrefix}-status`}
-            className={SELECT_CLASS}
-            value={status}
-            onChange={(e) => {
-              const v = STATUS_FILTERS.find((s) => s.value === e.target.value)
-              if (v) setStatus(v.value)
-            }}
-          >
-            {STATUS_FILTERS.map((s) => (
-              <option key={s.value} value={s.value}>{s.label}</option>
-            ))}
-          </select>
-        </div>
         {isFetching && !isLoading && <Loader2 className="mb-2 size-4 animate-spin text-muted-foreground" aria-label="Mise à jour" />}
       </div>
 
@@ -484,23 +532,7 @@ export function BookingsReport({ target, title }: { target: ReportTarget; title:
           )}
 
           {/* Totaux */}
-          <div className="rounded-lg border border-border p-3">
-            <p className="mb-2 text-sm font-medium">Totaux</p>
-            <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
-              {reportTotalsLines(view, report.totals).map((l) => (
-                <div key={l.label} className={l.adminOnly ? "col-span-2" : undefined}>
-                  <dt className="text-xs text-muted-foreground">{l.label}</dt>
-                  <dd className="font-medium">{l.value}</dd>
-                </div>
-              ))}
-            </dl>
-            <p className="mt-2 text-xs text-muted-foreground">{totalsNote(view)}</p>
-            {view === "admin" && (
-              <p className="mt-1 text-xs text-amber-600 dark:text-amber-500">
-                {REFERENCE_PRICE_NOTE}.
-              </p>
-            )}
-          </div>
+          <TotalsByCategory view={view} report={report} />
           <p className="text-xs text-muted-foreground">
             {report.company.name} · généré le {formatParis(report.generated_at)}
           </p>
