@@ -41,29 +41,28 @@ test("remboursable changé : jamais déduit du texte d'une erreur qui n'est pas 
 
 test("échec du remboursement : 422 remboursable changé → message dédié, envoi bloqué", () => {
   const f = refundFailure(new ApiError(422, API_422))
-  assert.deepEqual(f, { message: REFUNDABLE_CHANGED_MESSAGE, refundableChanged: true })
+  assert.deepEqual(f, {
+    kind: "refundableChanged",
+    message: REFUNDABLE_CHANGED_MESSAGE,
+    refundableChanged: true,
+    keepRequest: false,
+  })
   assert.match(f.message, /montant remboursable de cette course a changé/)
   assert.match(f.message, /déjà été remboursée/)
   assert.match(f.message, /Vérifiez/)
   assert.doesNotMatch(f.message, /\d/) // aucun montant (l'ancien plafond est faux)
 })
 
+// Lot 17 (A105) : les 409, 500 et erreurs réseau ont leur propre traitement (tests/refund-request.test.ts) ;
+// seuls les refus prouvant que rien n'est parti gardent le formulaire.
 test("échec du remboursement : autres erreurs → errorMessage, formulaire gardé", () => {
-  assert.deepEqual(refundFailure(new ApiError(409, "opération concurrente, réessaie")), {
-    message: "Opération concurrente, réessaie",
-    refundableChanged: false,
-  })
   assert.deepEqual(refundFailure(new ApiError(422, "aucun montant encaissé sur cette course")), {
+    kind: "definitive",
     message: "Aucun montant encaissé sur cette course",
     refundableChanged: false,
+    keepRequest: false,
   })
-  assert.deepEqual(refundFailure(new ApiError(500, "erreur lors du remboursement Stripe")), {
-    message: "Erreur lors du remboursement.",
-    refundableChanged: false,
-  })
-  assert.deepEqual(refundFailure(new TypeError("Failed to fetch")), {
-    message: "Erreur lors du remboursement.",
-    refundableChanged: false,
-  })
+  assert.equal(refundFailure(new ApiError(500, "erreur lors du remboursement Stripe")).refundableChanged, false)
+  assert.equal(refundFailure(new TypeError("Failed to fetch")).refundableChanged, false)
   assert.equal(refundFailure(new ApiError(503, "indisponible")).refundableChanged, false)
 })

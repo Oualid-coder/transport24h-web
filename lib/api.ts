@@ -446,15 +446,27 @@ export function confirmBooking(id: string): Promise<void> {
   })
 }
 
-// POST /admin/bookings/{id}/refund — déclenche un remboursement Stripe
+// POST /admin/bookings/{id}/refund — déclenche un remboursement Stripe. request_id (UUID) : clé de la
+// demande ; un second envoi de la même clé ne rembourse pas une seconde fois (lib/refund.ts).
 export function adminRefund(
   bookingId: string,
-  amountCents: number,
-  reason: string,
+  body: { amount_cents: number; reason: string; request_id: string },
 ): Promise<RefundResult> {
   return apiFetch<RefundResult>(`/admin/bookings/${bookingId}/refund`, {
     method: "POST",
-    body: JSON.stringify({ amount_cents: amountCents, reason }),
+    body: JSON.stringify(body),
+  })
+}
+
+// PUT /admin/bookings/{id}/billing-address — adresse de facturation (null : effacement). Réponse : la
+// course, ou { updated: true } si l'API n'a pas pu la relire (updatedBooking, lib/admin-billing-address.ts).
+export function updateBillingAddress(
+  id: string,
+  body: { billing_address: string | null },
+): Promise<BookingWithClient | { updated: true }> {
+  return apiFetch<BookingWithClient | { updated: true }>(`/admin/bookings/${id}/billing-address`, {
+    method: "PUT",
+    body: JSON.stringify(body),
   })
 }
 

@@ -11,6 +11,7 @@ import {
   FileText,
   Loader2,
   Mail,
+  Receipt,
   MapPin,
   MessageSquare,
   PencilLine,
@@ -41,8 +42,10 @@ import { isChargeInProgress } from "@/lib/booking-status"
 import { canAdjustPrice } from "@/lib/price-adjustment"
 import { canRefund, refundSummary } from "@/lib/refund"
 import { canCancelPaid, isToRefund } from "@/lib/admin-cancel"
+import { billingAddressLabel } from "@/lib/admin-billing-address"
 import { BookingPhotoSection } from "@/components/BookingPhotoSection"
 import { AssignDriverModal } from "./AssignDriverModal"
+import { BillingAddressModal } from "./BillingAddressModal"
 import { EditDateModal } from "./EditDateModal"
 import { PriceAdjustmentModal } from "./PriceAdjustmentModal"
 
@@ -96,6 +99,7 @@ export function BookingCard({
   const [priceInput, setPriceInput] = useState(fmt(booking.price_ht))
   const [assignOpen, setAssignOpen] = useState(false)
   const [editDateOpen, setEditDateOpen] = useState(false)
+  const [billingOpen, setBillingOpen] = useState(false)
   const [adjustOpen, setAdjustOpen] = useState(false)
   const [cancelOpen, setCancelOpen] = useState(false)
   const [rejectOpen, setRejectOpen] = useState(false)
@@ -114,6 +118,8 @@ export function BookingCard({
   const priceEditable = !booking.price_locked && !chargeInProgress
   // Montants réellement encaissés et remboursés (le prix TTC a pu changer après le paiement)
   const refundInfo = refundSummary(booking)
+  // Adresse de facturation (absente : les documents portent l'adresse d'enlèvement)
+  const billing = billingAddressLabel(booking)
 
   const priceMutation = useMutation({
     mutationFn: (ht: number) => updateBookingPrice(booking.id, ht),
@@ -300,6 +306,24 @@ export function BookingCard({
               <span className="line-clamp-1 text-muted-foreground">
                 {booking.delivery_address}
               </span>
+            </div>
+            {/* Adresse de facturation : jamais envoyée au chauffeur (l'API ne la lui renvoie pas) */}
+            <div className="flex items-start gap-2">
+              <Receipt className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+              <p className="min-w-0 flex-1 break-words text-muted-foreground">
+                <span>Facturation : </span>
+                <span className={billing.missing ? "italic" : "text-foreground"}>{billing.text}</span>
+              </p>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-7 shrink-0 max-lg:size-11"
+                onClick={() => setBillingOpen(true)}
+                title="Modifier l'adresse de facturation"
+                aria-label="Modifier l'adresse de facturation"
+              >
+                <PencilLine className="size-3.5" />
+              </Button>
             </div>
           </div>
 
@@ -832,6 +856,13 @@ export function BookingCard({
         title={assignDriverLabel(booking.status)}
         queryKey={queryKey}
         onClose={() => setAssignOpen(false)}
+      />
+      <BillingAddressModal
+        open={billingOpen}
+        bookingId={booking.id}
+        current={booking.billing_address}
+        queryKey={queryKey}
+        onClose={() => setBillingOpen(false)}
       />
       <EditDateModal
         open={editDateOpen}
