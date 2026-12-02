@@ -21,7 +21,7 @@ function SuccessView() {
       <h1 className="text-2xl font-bold">Email vérifié !</h1>
       <p className="mt-2 text-muted-foreground">
         Votre adresse email a bien été confirmée. Vous pouvez maintenant
-        réserver votre déménagement.
+        réserver votre transport.
       </p>
       <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:justify-center">
         <Link href="/dashboard" className={buttonVariants()}>

@@ -4,8 +4,8 @@
 // À changer à chaque modification de l'un OU l'autre texte (toujours la date la plus récente des deux).
 // Format imposé par l'API : ^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$
 // AAAA-MM-JJ, suivi de ".N" pour une nouvelle version publiée le même jour
-// ("2026-11-17", "2026-11-17.2", "2026-11-19", "2026-11-20", "2026-11-25", "2026-11-26", "2026-11-30" et "2026-12-01" ont déjà été déployées avec les textes précédents).
-export const TERMS_VERSION = "2026-12-02"
+// ("2026-11-17", "2026-11-17.2", "2026-11-19", "2026-11-20", "2026-11-25", "2026-11-26", "2026-11-30", "2026-12-01" et "2026-12-02" ont déjà été déployées avec les textes précédents).
+export const TERMS_VERSION = "2026-12-02.2"
 
 // Date de la dernière modification de la politique de confidentialité, affichée sur sa page.
 // Une modification de la politique change cette date ET TERMS_VERSION (même valeur).

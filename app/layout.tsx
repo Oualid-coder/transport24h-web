@@ -17,10 +17,10 @@ const geistMono = Geist_Mono({
 })
 
 export const metadata: Metadata = {
-  title: "Transport24h — Déménagement & livraison express",
+  title: "Transport24h — Transport et livraison express de marchandises – camion avec chauffeur",
   description:
-    "Réservez un camion avec chauffeur en quelques clics. Déménagement, livraison encombrants, transport professionnel.",
-  keywords: ["déménagement", "transport", "camion", "livraison express"],
+    "Transport et livraison express de marchandises – camion avec chauffeur. Réservez en quelques clics.",
+  keywords: ["transport", "camion", "livraison express", "transport de marchandises", "camion avec chauffeur"],
 }
 
 // Android (Chrome) : le clavier réduit la zone de mise en page, donc 100dvh (modales) reste au-dessus

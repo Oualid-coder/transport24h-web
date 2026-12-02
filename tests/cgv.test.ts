@@ -51,8 +51,9 @@ test("CGV : médiateur et responsabilités toujours à compléter, bandeau maint
   assert.ok(cgv.includes("en cours de rédaction"))
 })
 
-test("versions : CGV au 2 décembre 2026, politique de confidentialité inchangée au 1er", () => {
-  assert.equal(TERMS_VERSION, "2026-12-02")
+test("versions : CGV au 2 décembre 2026 (2e version du jour), politique de confidentialité inchangée au 1er", () => {
+  assert.equal(TERMS_VERSION, "2026-12-02.2")
+  assert.equal(formatTermsDate(TERMS_VERSION), "2 décembre 2026")
   assert.equal(PRIVACY_POLICY_VERSION, "2026-12-01")
   assert.equal(formatTermsDate(PRIVACY_POLICY_VERSION), "1 décembre 2026")
   // La version envoyée à l'API couvre les deux textes : jamais plus ancienne que la politique
