@@ -45,6 +45,7 @@ import type {
 import { safeRedirectPath } from "@/lib/safe-redirect"
 import { ADDRESS_UNAVAILABLE_MESSAGE, addressQuery, parseGeocodeResponse, type AddressResult } from "@/lib/address-search"
 import { reportFilename, reportPath, type ReportFilters, type ReportTarget } from "@/lib/bookings-report"
+import { driverBookingsPath, type DriverBookingsCursor } from "@/lib/driver-bookings"
 import type { ChangePasswordBody, ResetPasswordBody } from "@/lib/password"
 import {
   parsePushConfig,
@@ -808,9 +809,10 @@ export async function getPartnerDocumentUrl(
 
 // ── Chauffeur ─────────────────────────────────────────────────────────────────
 
-// GET /driver/bookings/mine — courses assignées au chauffeur connecté
-export function getDriverMyBookings(): Promise<Booking[]> {
-  return apiFetch<Booking[]>("/driver/bookings/mine")
+// GET /driver/bookings/mine — une page des courses assignées au chauffeur connecté
+// (lib/driver-bookings.ts) ; sans curseur : la première page.
+export function getDriverMyBookings(cursor?: DriverBookingsCursor | null): Promise<Booking[]> {
+  return apiFetch<Booking[]>(driverBookingsPath(cursor))
 }
 
 // POST /driver/bookings/{id}/photos/{phase} — corps brut (le fichier lui-même), max 8 Mo.

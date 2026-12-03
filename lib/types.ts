@@ -174,6 +174,9 @@ export interface Booking {
   scheduled_at: string
   client_comment?: string
   client_phone?: string
+  // Espace chauffeur : true quand l'API masque le téléphone et les adresses du client (course
+  // terminée ou annulée depuis 7 jours ou plus) ; absent avec une API antérieure.
+  client_contact_hidden?: boolean
   // Adresse de facturation donnée à la réservation ; absente si la course n'en a pas (ou API antérieure)
   billing_address?: string
   created_at: string
